@@ -18,10 +18,10 @@ LIMITATIONS:
 - Cannot verify form submission behavior
 - Cannot detect obfuscated actions set via JavaScript
 
-VERSION: 1.1.0
+VERSION: 1.2.0
 """
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 from .html_parser import (
     parse_html_safely,
@@ -48,6 +48,16 @@ from .field_detector import (
     SENSITIVITY_LOW
 )
 
+from .url_analyzer import (
+    extract_action_url,
+    extract_submit_button_overrides,
+    compare_origins,
+    detect_suspicious_indicators,
+    detect_brand_mismatch,
+    analyze_form_destination,
+    analyze_all_form_destinations
+)
+
 __all__ = [
     # HTML Parser
     'parse_html_safely',
@@ -70,4 +80,12 @@ __all__ = [
     'SENSITIVITY_HIGH',
     'SENSITIVITY_MEDIUM',
     'SENSITIVITY_LOW',
+    # URL Analyzer
+    'extract_action_url',
+    'extract_submit_button_overrides',
+    'compare_origins',
+    'detect_suspicious_indicators',
+    'detect_brand_mismatch',
+    'analyze_form_destination',
+    'analyze_all_form_destinations',
 ]
