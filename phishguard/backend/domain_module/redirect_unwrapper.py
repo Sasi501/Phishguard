@@ -19,6 +19,7 @@ _BLOCKED_IPV4_NETWORKS = (
 _METADATA_IP = ipaddress.ip_address("169.254.169.254")
 _DEFAULT_TOTAL_TIMEOUT = float(os.environ.get("REDIRECT_RESOLUTION_TIMEOUT_SECONDS", "30"))
 _META_REFRESH_MAX_BYTES = 4096
+_MAX_HTML_BYTES = 5 * 1024 * 1024  # 5 MB - matches credential_module/html_parser.py MAX_HTML_BYTES
 
 
 def _is_unsafe_ip(ip: ipaddress._BaseAddress) -> bool:
@@ -103,18 +104,159 @@ def _read_response_prefix(
     return content[:max_bytes]
 
 
+def _capture_html_content(
+    response,
+    max_bytes: int = _MAX_HTML_BYTES,
+    deadline: float | None = None,
+) -> dict:
+    """
+    Capture full HTML content from response with safety limits.
+    
+    Returns:
+        dict with keys:
+            - html_content: str | None
+            - html_size_bytes: int
+            - html_content_type: str | None
+            - html_encoding: str | None
+            - html_capture_status: str
+            - html_capture_error: str | None
+    """
+    result = {
+        "html_content": None,
+        "html_size_bytes": 0,
+        "html_content_type": None,
+        "html_encoding": None,
+        "html_capture_status": "failed",
+        "html_capture_error": None,
+    }
+    
+    try:
+        # Validate Content-Type
+        content_type = response.headers.get("Content-Type", "").lower()
+        result["html_content_type"] = content_type
+        
+        # Parse media type from Content-Type header
+        # Extract base media type (before semicolon if present)
+        media_type = content_type.split(";")[0].strip()
+        
+        # Only accept HTML and XHTML content
+        # Exact match on media type (not substring) to reject false positives
+        if media_type not in ("text/html", "application/xhtml+xml"):
+            result["html_capture_status"] = "invalid_content_type"
+            result["html_capture_error"] = f"Content-Type is not HTML: {content_type}"
+            return result
+        
+        # Detect encoding from response
+        encoding = response.encoding or "utf-8"
+        result["html_encoding"] = encoding
+        
+        # Read response with strict size limit
+        iterator = getattr(response, "iter_content", None)
+        if not callable(iterator):
+            # Fallback: response.content already loaded
+            content = getattr(response, "content", b"")
+            if isinstance(content, str):
+                content = content.encode("utf-8", errors="ignore")
+            
+            if len(content) > max_bytes:
+                result["html_capture_status"] = "size_exceeded"
+                result["html_size_bytes"] = len(content)
+                result["html_capture_error"] = f"HTML size {len(content)} bytes exceeds limit {max_bytes} bytes"
+                return result
+            
+            result["html_size_bytes"] = len(content)
+            result["html_content"] = content.decode(encoding, errors="replace")
+            result["html_capture_status"] = "success"
+            return result
+        
+        # Stream read with size enforcement
+        chunks = []
+        total_size = 0
+        
+        for chunk in iterator(chunk_size=8192):
+            if deadline is not None and time.monotonic() >= deadline:
+                result["html_capture_status"] = "failed"
+                result["html_capture_error"] = "Total resolution budget exceeded during HTML capture"
+                raise requests.Timeout("total resolution budget exceeded")
+            
+            if not chunk:
+                continue
+            
+            # Enforce size limit DURING streaming (not after)
+            if total_size + len(chunk) > max_bytes:
+                result["html_capture_status"] = "size_exceeded"
+                result["html_size_bytes"] = total_size + len(chunk)
+                result["html_capture_error"] = f"HTML size exceeds limit {max_bytes} bytes"
+                return result
+            
+            chunks.append(chunk)
+            total_size += len(chunk)
+        
+        # Decode collected bytes
+        html_bytes = b"".join(chunks)
+        result["html_size_bytes"] = total_size
+        
+        # Handle encoding safely - never crash on invalid UTF-8
+        try:
+            result["html_content"] = html_bytes.decode(encoding, errors="replace")
+        except Exception as decode_err:
+            # Fallback to UTF-8 with replacement if declared encoding fails
+            result["html_content"] = html_bytes.decode("utf-8", errors="replace")
+            result["html_encoding"] = "utf-8"
+        
+        result["html_capture_status"] = "success"
+        return result
+        
+    except requests.Timeout:
+        # Propagate timeout to caller
+        raise
+    except Exception as exc:
+        result["html_capture_status"] = "failed"
+        result["html_capture_error"] = str(exc)
+        return result
+
+
 def unwrap_url(
     url: str,
     max_redirects: int = 5,
     timeout: int = 5,
     use_browser: bool = False,
     total_timeout: float | None = None,
+    capture_html: bool = False,
 ) -> dict:
     """
     Safely resolve a URL's redirect chain.
 
     HTTP redirects are followed manually with bounded per-request and total
     timeouts. Browser navigation remains opt-in and is not used by the main scan.
+    
+    Args:
+        url: URL to analyze
+        max_redirects: Maximum redirects to follow (default: 5)
+        timeout: Per-request timeout in seconds (default: 5)
+        use_browser: Enable browser-based JavaScript redirect detection (default: False)
+        total_timeout: Total resolution budget in seconds (default: 30)
+        capture_html: Capture HTML content from final destination (default: False)
+        
+    Returns:
+        dict with keys:
+            - original_url: str
+            - final_url: str
+            - redirect_chain: list[dict]
+            - num_redirects: int
+            - loop_detected: bool
+            - suspicious_redirects: bool
+            - errors: list[str]
+            - resolution_state: str
+            - blocked_reason: str | None
+            
+            When capture_html=True, additional keys:
+            - html_content: str | None (HTML text, None if capture failed)
+            - html_size_bytes: int (actual bytes read, 0 if capture failed)
+            - html_content_type: str | None (Content-Type header value)
+            - html_encoding: str | None (detected/declared encoding)
+            - html_capture_status: str ("success" | "failed" | "not_requested" | "size_exceeded" | "invalid_content_type")
+            - html_capture_error: str | None (error message if capture failed)
     """
     if total_timeout is None:
         total_timeout = _DEFAULT_TOTAL_TIMEOUT
@@ -124,6 +266,7 @@ def unwrap_url(
     blocked_reason = None
     loop_detected = False
     resolution_state = "failed"
+    html_capture_result = None  # Track HTML capture result
     session = requests.Session()
     session.headers.update({"User-Agent": "PhishGuard/1.0 (+https://phishguard.local)"})
 
@@ -205,8 +348,28 @@ def unwrap_url(
                     redirects_followed += 1
                     continue
 
-                partial_body = _read_response_prefix(response, deadline=deadline).decode("utf-8", errors="ignore")
-                meta_url = _extract_meta_refresh(partial_body)
+                # Handle meta-refresh detection and HTML capture
+                # When capture_html=True: capture full HTML, then check for meta-refresh
+                # When capture_html=False: only read prefix for meta-refresh detection
+                
+                local_html_capture = None
+                partial_body = None
+                
+                if capture_html:
+                    # Capture full HTML content
+                    local_html_capture = _capture_html_content(response, deadline=deadline)
+                    if local_html_capture["html_capture_status"] == "success":
+                        # Check for meta-refresh in the captured HTML
+                        partial_body = local_html_capture["html_content"][:_META_REFRESH_MAX_BYTES]
+                    else:
+                        # HTML capture failed - still check for meta-refresh with prefix
+                        partial_body = _read_response_prefix(response, deadline=deadline).decode("utf-8", errors="ignore")
+                else:
+                    # Only read prefix for meta-refresh detection
+                    partial_body = _read_response_prefix(response, deadline=deadline).decode("utf-8", errors="ignore")
+                
+                meta_url = _extract_meta_refresh(partial_body) if partial_body else None
+                
                 if meta_url:
                     next_url = urljoin(current, meta_url)
                     if redirects_followed >= max_redirects:
@@ -227,8 +390,15 @@ def unwrap_url(
                     path[-1]["note"] = "meta_refresh"
                     current = next_url
                     redirects_followed += 1
+                    # Note: HTML capture is discarded when meta-refresh is detected
+                    # This is intentional - we want HTML from the final destination
                     continue
 
+                # Final destination reached - no more redirects
+                # Store HTML capture result for return if we captured HTML
+                if local_html_capture:
+                    html_capture_result = local_html_capture
+                
                 resolution_state = "completed"
                 break
             except requests.Timeout as exc:
@@ -296,7 +466,9 @@ def unwrap_url(
             resolution_state = "unavailable"
 
     suspicious = len(path) >= 3 or loop_detected
-    return {
+    
+    # Build base result
+    result = {
         "original_url": url,
         "final_url": final_url,
         "redirect_chain": path,
@@ -307,3 +479,24 @@ def unwrap_url(
         "resolution_state": resolution_state,
         "blocked_reason": blocked_reason,
     }
+    
+    # Add HTML capture fields when capture_html=True
+    if capture_html:
+        if html_capture_result:
+            # HTML capture was attempted and may have succeeded or failed
+            result["html_content"] = html_capture_result.get("html_content")
+            result["html_size_bytes"] = html_capture_result.get("html_size_bytes", 0)
+            result["html_content_type"] = html_capture_result.get("html_content_type")
+            result["html_encoding"] = html_capture_result.get("html_encoding")
+            result["html_capture_status"] = html_capture_result.get("html_capture_status", "failed")
+            result["html_capture_error"] = html_capture_result.get("html_capture_error")
+        else:
+            # HTML capture was requested but not attempted (e.g., resolution failed before final destination)
+            result["html_content"] = None
+            result["html_size_bytes"] = 0
+            result["html_content_type"] = None
+            result["html_encoding"] = None
+            result["html_capture_status"] = "not_captured"
+            result["html_capture_error"] = f"Resolution did not reach final destination (state: {resolution_state})"
+    
+    return result

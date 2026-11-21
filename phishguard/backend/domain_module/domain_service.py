@@ -58,6 +58,7 @@ def analyze_domain(
     use_browser: bool = False,
     cache_ttl: int | None = None,
     redirect_analysis: dict | None = None,
+    include_html: bool = False,
 ) -> dict:
     """
     Orchestrates redirect unwrapping and domain intelligence.
@@ -71,9 +72,12 @@ def analyze_domain(
         use_browser: if True, allows the redirect unwrapper to attempt browser-based
                      JS/meta-refresh detection (disabled by default)
         cache_ttl: optional TTL in seconds to override default cache duration
+        redirect_analysis: pre-computed redirect analysis to avoid re-resolving
+        include_html: if True, capture HTML content from final destination (default: False)
     """
     # Check cache first
-    cache_key = f"analyze_domain:{url}"
+    # Cache key includes include_html to distinguish HTML capture requests
+    cache_key = f"analyze_domain:{url}:html={include_html}"
     cached = _cache_get(cache_key)
     if cached is not None:
         # Return a shallow copy to avoid accidental mutation by callers
@@ -81,11 +85,12 @@ def analyze_domain(
 
     # 1. Resolve once for this analysis. The ensemble passes this result back
     # through XAI rather than resolving the same URL a second time.
+    unwrap_result = None
     if redirect_analysis is None:
         if is_likely_shortener(url):
-            unwrap_result = expand_short_url(url)
+            unwrap_result = expand_short_url(url, capture_html=include_html)
         else:
-            unwrap_result = unwrap_url(url, use_browser=use_browser)
+            unwrap_result = unwrap_url(url, use_browser=use_browser, capture_html=include_html)
         redirect_analysis = _build_redirect_analysis(url, unwrap_result)
     else:
         redirect_analysis = _build_redirect_analysis(url, redirect_analysis)
@@ -129,6 +134,14 @@ def analyze_domain(
             "redirect_analysis": redirect_analysis,
             "warnings": redirect_analysis["errors"],
         }
+        
+        # Include HTML fields even for restricted results (if requested)
+        if include_html and unwrap_result:
+            for html_field in ["html_content", "html_size_bytes", "html_content_type",
+                               "html_encoding", "html_capture_status", "html_capture_error"]:
+                if html_field in unwrap_result:
+                    restricted_result[html_field] = unwrap_result[html_field]
+        
         _cache_set(cache_key, restricted_result, ttl=cache_ttl)
         return dict(restricted_result)
 
@@ -164,11 +177,11 @@ def analyze_domain(
     risk_result = calculate_domain_risk(metadata, ti_result=ti_res)
 
     # Promote TI details into the top-level result for ensemble consumption.
+    # calculate_domain_risk() has already incorporated the TI evidence with proper
+    # exact-URL vs domain-only and domain-age discrimination.
     if ti_res is not None and ti_res.get("ti_hits", 0) > 0:
-        risk_result["domain_score"] = 1.0
-        risk_result["domain_risk_level"] = "phishing"
         sources = ", ".join(ti_res.get("ti_sources", ["blacklisted"]))
-        risk_result.setdefault("domain_signals", []).append(f"threat_intel_match:{sources}")
+        risk_result.setdefault("domain_signals", []).append(f"ti_sources:{sources}")
         risk_result["ti_details"] = ti_res
 
     # Combine redirect signals
@@ -189,6 +202,13 @@ def analyze_domain(
     risk_result["redirect_analysis"] = redirect_analysis
     risk_result["status"] = "available"
     risk_result["ti_status"] = ti_status
+
+    # Include HTML content if it was captured
+    if include_html and unwrap_result:
+        for html_field in ["html_content", "html_size_bytes", "html_content_type", 
+                           "html_encoding", "html_capture_status", "html_capture_error"]:
+            if html_field in unwrap_result:
+                risk_result[html_field] = unwrap_result[html_field]
 
     # Attach any unwrap errors for observability
     if redirect_analysis["errors"]:

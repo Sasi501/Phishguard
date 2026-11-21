@@ -61,7 +61,7 @@ def is_likely_shortener(url: str) -> bool:
         return False
 
 
-def expand_short_url(url: str, timeout: int = 5, max_redirects: int = 10, cache_ttl: int | None = None) -> dict:
+def expand_short_url(url: str, timeout: int = 5, max_redirects: int = 10, cache_ttl: int | None = None, capture_html: bool = False) -> dict:
     """
     If the URL looks like a shortener, follow redirects (safely) and return structured
     expansion results. If it does not look like a shortener, the function will still
@@ -69,6 +69,13 @@ def expand_short_url(url: str, timeout: int = 5, max_redirects: int = 10, cache_
 
     Returns a dict similar to unwrap_url() output with keys: original_url, final_url,
     redirect_chain, num_redirects, loop_detected, suspicious_redirects, errors
+    
+    Args:
+        url: URL to expand
+        timeout: Per-request timeout in seconds
+        max_redirects: Maximum redirects to follow
+        cache_ttl: Unused (for compatibility)
+        capture_html: Capture HTML content from final destination (default: False)
     """
     try:
         validate_url_for_fetch(url)
@@ -86,6 +93,6 @@ def expand_short_url(url: str, timeout: int = 5, max_redirects: int = 10, cache_
             "is_shortener": is_likely_shortener(url),
         }
 
-    result = unwrap_url(url, max_redirects=max_redirects, timeout=timeout)
+    result = unwrap_url(url, max_redirects=max_redirects, timeout=timeout, capture_html=capture_html)
     result["is_shortener"] = is_likely_shortener(url)
     return result
