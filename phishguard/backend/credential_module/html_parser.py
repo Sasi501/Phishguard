@@ -74,11 +74,13 @@ def parse_html_safely(html: str) -> 'BeautifulSoup':
     """
     Parse HTML safely with security protections.
     
-    Uses BeautifulSoup with lxml parser configured for security:
-    - no_network=True: Prevents external entity loading
+    Uses lxml parser directly with security configuration, then wraps in
+    BeautifulSoup for convenient API:
+    - no_network=True: Prevents external entity loading (XXE prevention)
     - recover=True: Handles malformed HTML
     - remove_comments=True: Strips HTML comments
-    - huge_tree=False: Prevents huge tree attacks
+    - huge_tree=False: Prevents huge tree/entity expansion attacks
+    - no_network=True: Prevents fetching external resources
     
     Args:
         html: HTML content as string
@@ -101,20 +103,40 @@ def parse_html_safely(html: str) -> 'BeautifulSoup':
     
     try:
         # Configure lxml parser with security settings
+        # These settings are critical for parsing untrusted HTML safely
         parser = etree.HTMLParser(
-            recover=True,         # Handle malformed HTML
+            recover=True,         # Handle malformed HTML gracefully
             no_network=True,      # Disable network access (XXE prevention)
             remove_comments=True, # Strip HTML comments
             remove_pis=True,      # Strip processing instructions
-            huge_tree=False,      # Prevent huge tree attacks
+            huge_tree=False,      # Prevent huge tree/entity expansion attacks
             compact=True          # Memory efficiency
         )
         
-        # Parse with BeautifulSoup using configured lxml parser
-        soup = BeautifulSoup(html, 'lxml', from_encoding='utf-8')
+        # Handle empty HTML edge case
+        if not html or not html.strip():
+            # Return minimal valid HTML structure for empty input
+            empty_soup = BeautifulSoup('<html><body></body></html>', 'lxml')
+            return empty_soup
+        
+        # Parse HTML with the configured secure parser
+        # We must use lxml directly to ensure security settings are applied
+        tree = etree.HTML(html, parser=parser)
+        
+        if tree is None:
+            raise HTMLParseError("lxml returned None - HTML may be completely invalid")
+        
+        # Convert lxml tree to string and parse with BeautifulSoup
+        # This ensures we get BeautifulSoup's convenient API while maintaining
+        # security properties from the lxml parse
+        html_string = etree.tostring(tree, encoding='unicode', method='html')
+        soup = BeautifulSoup(html_string, 'lxml')
         
         return soup
         
+    except HTMLParseError:
+        # Re-raise our own errors without wrapping
+        raise
     except Exception as e:
         logger.error(f"HTML parsing error: {e}")
         raise HTMLParseError(f"Failed to parse HTML: {e}") from e
@@ -257,7 +279,7 @@ def extract_forms(html: str) -> list[dict]:
         
         forms.append(form_dict)
     
-    logger.info(f"Extracted {len(forms)} forms from HTML ({len(html)} chars)")
+    logger.info(f"Extracted {len(forms)} forms from page")
     
     return forms
 
