@@ -18,10 +18,10 @@ LIMITATIONS:
 - Cannot verify form submission behavior
 - Cannot detect obfuscated actions set via JavaScript
 
-VERSION: 1.0.0
+VERSION: 1.1.0
 """
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 from .html_parser import (
     parse_html_safely,
@@ -31,10 +31,43 @@ from .html_parser import (
     HTMLSizeLimitError
 )
 
+from .field_detector import (
+    detect_field_purpose,
+    analyze_form_fields,
+    analyze_all_forms,
+    CATEGORY_PASSWORD,
+    CATEGORY_USERNAME,
+    CATEGORY_EMAIL,
+    CATEGORY_OTP,
+    CATEGORY_PHONE,
+    CATEGORY_RECOVERY,
+    CATEGORY_HIDDEN_CREDENTIAL,
+    CATEGORY_UNKNOWN,
+    SENSITIVITY_HIGH,
+    SENSITIVITY_MEDIUM,
+    SENSITIVITY_LOW
+)
+
 __all__ = [
+    # HTML Parser
     'parse_html_safely',
     'extract_forms',
     'validate_html_size',
     'HTMLParseError',
     'HTMLSizeLimitError',
+    # Field Detector
+    'detect_field_purpose',
+    'analyze_form_fields',
+    'analyze_all_forms',
+    'CATEGORY_PASSWORD',
+    'CATEGORY_USERNAME',
+    'CATEGORY_EMAIL',
+    'CATEGORY_OTP',
+    'CATEGORY_PHONE',
+    'CATEGORY_RECOVERY',
+    'CATEGORY_HIDDEN_CREDENTIAL',
+    'CATEGORY_UNKNOWN',
+    'SENSITIVITY_HIGH',
+    'SENSITIVITY_MEDIUM',
+    'SENSITIVITY_LOW',
 ]
