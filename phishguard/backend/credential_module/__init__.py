@@ -18,10 +18,10 @@ LIMITATIONS:
 - Cannot verify form submission behavior
 - Cannot detect obfuscated actions set via JavaScript
 
-VERSION: 1.2.0
+VERSION: 1.3.0 (Task 4: Credential Risk Engine)
 """
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 
 from .html_parser import (
     parse_html_safely,
@@ -58,6 +58,12 @@ from .url_analyzer import (
     analyze_all_form_destinations
 )
 
+from .risk_engine import (
+    CredentialRiskEngine,
+    ENGINE_VERSION,
+    RECOGNIZED_PROVIDERS
+)
+
 __all__ = [
     # HTML Parser
     'parse_html_safely',
@@ -88,4 +94,8 @@ __all__ = [
     'detect_brand_mismatch',
     'analyze_form_destination',
     'analyze_all_form_destinations',
+    # Risk Engine
+    'CredentialRiskEngine',
+    'ENGINE_VERSION',
+    'RECOGNIZED_PROVIDERS',
 ]

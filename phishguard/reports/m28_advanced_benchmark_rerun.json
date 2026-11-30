@@ -1,0 +1,462 @@
+{
+  "benchmark": "m28_advanced_detection",
+  "threshold": "medium",
+  "fixture_count": 7,
+  "dataset_provenance": "synthetic hand-authored fixtures (tests/fixtures/advanced/manifest.json)",
+  "caveat": "Metrics describe behaviour on a small synthetic corpus only; they are not production accuracy estimates.",
+  "latency_ms": {
+    "mean": 111.18,
+    "max": 764.14
+  },
+  "per_detector": {
+    "brand_similarity": {
+      "tp": 2,
+      "fp": 0,
+      "fn": 1,
+      "tn": 4,
+      "precision": 1.0,
+      "recall": 0.6667,
+      "f1": 0.8,
+      "fpr": 0.0
+    },
+    "credential_behavior": {
+      "tp": 3,
+      "fp": 0,
+      "fn": 0,
+      "tn": 4,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "fpr": 0.0
+    },
+    "dom_behavior": {
+      "tp": 2,
+      "fp": 0,
+      "fn": 1,
+      "tn": 4,
+      "precision": 1.0,
+      "recall": 0.6667,
+      "f1": 0.8,
+      "fpr": 0.0
+    },
+    "js_static": {
+      "tp": 2,
+      "fp": 0,
+      "fn": 1,
+      "tn": 4,
+      "precision": 1.0,
+      "recall": 0.6667,
+      "f1": 0.8,
+      "fpr": 0.0
+    },
+    "redirect_intel": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 2,
+      "tn": 4,
+      "precision": 1.0,
+      "recall": 0.3333,
+      "f1": 0.5,
+      "fpr": 0.0
+    }
+  },
+  "combined": {
+    "tp": 3,
+    "fp": 0,
+    "fn": 0,
+    "tn": 4,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "fpr": 0.0
+  },
+  "baselines": {
+    "naive_password_field": {
+      "tp": 3,
+      "fp": 2,
+      "fn": 0,
+      "tn": 2,
+      "precision": 0.6,
+      "recall": 1.0,
+      "f1": 0.75,
+      "fpr": 0.5
+    }
+  },
+  "rows": [
+    {
+      "file": "benign_login.html",
+      "label": "benign",
+      "url": "https://online.example-bank.example.com/login",
+      "elapsed_ms": 764.14,
+      "flagged": false,
+      "detectors": {
+        "redirect_intel": {
+          "status": "completed",
+          "signals": []
+        },
+        "dom_behavior": {
+          "status": "completed",
+          "signals": [
+            [
+              "password_fields_present",
+              "info"
+            ]
+          ]
+        },
+        "js_static": {
+          "status": "completed",
+          "signals": [
+            [
+              "js_external_script_hosts",
+              "info"
+            ]
+          ]
+        },
+        "brand_similarity": {
+          "status": "completed",
+          "signals": [
+            [
+              "credential_page_no_brand",
+              "info"
+            ]
+          ]
+        },
+        "credential_behavior": {
+          "status": "completed",
+          "signals": []
+        }
+      }
+    },
+    {
+      "file": "benign_news.html",
+      "label": "benign",
+      "url": "https://news.example-herald.example.com/article/123",
+      "elapsed_ms": 2.35,
+      "flagged": false,
+      "detectors": {
+        "redirect_intel": {
+          "status": "completed",
+          "signals": []
+        },
+        "dom_behavior": {
+          "status": "completed",
+          "signals": []
+        },
+        "js_static": {
+          "status": "completed",
+          "signals": []
+        },
+        "brand_similarity": {
+          "status": "completed",
+          "signals": []
+        },
+        "credential_behavior": {
+          "status": "completed",
+          "signals": []
+        }
+      }
+    },
+    {
+      "file": "phishing_clone.html",
+      "label": "phishing",
+      "url": "https://paypa1-secure.xyz/login",
+      "elapsed_ms": 2.67,
+      "flagged": true,
+      "detectors": {
+        "redirect_intel": {
+          "status": "completed",
+          "signals": [
+            [
+              "https_to_http_downgrade",
+              "medium"
+            ]
+          ]
+        },
+        "dom_behavior": {
+          "status": "completed",
+          "signals": [
+            [
+              "external_form_actions",
+              "high"
+            ],
+            [
+              "hidden_credential_inputs",
+              "medium"
+            ],
+            [
+              "base_tag_hijack",
+              "medium"
+            ],
+            [
+              "iframe_embeds",
+              "low"
+            ],
+            [
+              "password_autofocus",
+              "low"
+            ],
+            [
+              "password_fields_present",
+              "info"
+            ]
+          ]
+        },
+        "js_static": {
+          "status": "completed",
+          "signals": [
+            [
+              "js_credential_exfil_correlation",
+              "high"
+            ],
+            [
+              "js_eval_usage@inline",
+              "medium"
+            ],
+            [
+              "js_password_reference@inline",
+              "medium"
+            ],
+            [
+              "js_base64_decode@inline",
+              "low"
+            ],
+            [
+              "js_network_submission@inline",
+              "info"
+            ]
+          ]
+        },
+        "brand_similarity": {
+          "status": "completed",
+          "signals": [
+            [
+              "brand_title_domain_corroboration",
+              "high"
+            ],
+            [
+              "brand_token_in_page_title",
+              "medium"
+            ],
+            [
+              "brand_impersonation_domain",
+              "low"
+            ]
+          ]
+        },
+        "credential_behavior": {
+          "status": "completed",
+          "signals": [
+            [
+              "credential_form_with_exfil_js",
+              "high"
+            ],
+            [
+              "credentials_to_foreign_host",
+              "high"
+            ],
+            [
+              "hidden_credential_fields",
+              "medium"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "file": "suspicious_legit.html",
+      "label": "suspicious",
+      "url": "https://online.firstregional.example.com/",
+      "elapsed_ms": 2.57,
+      "flagged": true,
+      "detectors": {
+        "redirect_intel": {
+          "status": "completed",
+          "signals": []
+        },
+        "dom_behavior": {
+          "status": "completed",
+          "signals": [
+            [
+              "hidden_credential_inputs",
+              "medium"
+            ],
+            [
+              "password_fields_present",
+              "info"
+            ],
+            [
+              "external_scripts",
+              "info"
+            ]
+          ]
+        },
+        "js_static": {
+          "status": "completed",
+          "signals": [
+            [
+              "js_web_storage_access@inline",
+              "info"
+            ],
+            [
+              "js_external_script_hosts",
+              "info"
+            ]
+          ]
+        },
+        "brand_similarity": {
+          "status": "completed",
+          "signals": []
+        },
+        "credential_behavior": {
+          "status": "completed",
+          "signals": [
+            [
+              "hidden_credential_fields",
+              "medium"
+            ],
+            [
+              "multiple_password_inputs",
+              "medium"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "file": "obfuscated_js.html",
+      "label": "phishing",
+      "url": "https://account-verify.chase-support.xyz/update",
+      "elapsed_ms": 2.69,
+      "flagged": true,
+      "detectors": {
+        "redirect_intel": {
+          "status": "completed",
+          "signals": []
+        },
+        "dom_behavior": {
+          "status": "completed",
+          "signals": [
+            [
+              "password_fields_present",
+              "info"
+            ]
+          ]
+        },
+        "js_static": {
+          "status": "completed",
+          "signals": [
+            [
+              "js_eval_usage@inline",
+              "medium"
+            ],
+            [
+              "js_charcode_obfuscation@inline",
+              "medium"
+            ],
+            [
+              "js_send_beacon@inline",
+              "medium"
+            ],
+            [
+              "js_input_handler_props@inline",
+              "medium"
+            ],
+            [
+              "js_input_capture",
+              "low"
+            ]
+          ]
+        },
+        "brand_similarity": {
+          "status": "completed",
+          "signals": [
+            [
+              "brand_title_domain_corroboration",
+              "high"
+            ],
+            [
+              "brand_impersonation_domain",
+              "medium"
+            ],
+            [
+              "brand_token_in_page_title",
+              "medium"
+            ]
+          ]
+        },
+        "credential_behavior": {
+          "status": "completed",
+          "signals": [
+            [
+              "credential_page_with_input_capture",
+              "medium"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "file": "malformed.html",
+      "label": "benign",
+      "url": "https://broken.example.com/page",
+      "elapsed_ms": 2.52,
+      "flagged": false,
+      "detectors": {
+        "redirect_intel": {
+          "status": "completed",
+          "signals": []
+        },
+        "dom_behavior": {
+          "status": "completed",
+          "signals": [
+            [
+              "password_fields_present",
+              "info"
+            ]
+          ]
+        },
+        "js_static": {
+          "status": "completed",
+          "signals": []
+        },
+        "brand_similarity": {
+          "status": "completed",
+          "signals": []
+        },
+        "credential_behavior": {
+          "status": "completed",
+          "signals": []
+        }
+      }
+    },
+    {
+      "file": "minimal.html",
+      "label": "benign",
+      "url": "https://minimal.example.com/",
+      "elapsed_ms": 1.3,
+      "flagged": false,
+      "detectors": {
+        "redirect_intel": {
+          "status": "completed",
+          "signals": []
+        },
+        "dom_behavior": {
+          "status": "completed",
+          "signals": []
+        },
+        "js_static": {
+          "status": "completed",
+          "signals": []
+        },
+        "brand_similarity": {
+          "status": "completed",
+          "signals": []
+        },
+        "credential_behavior": {
+          "status": "completed",
+          "signals": []
+        }
+      }
+    }
+  ]
+}

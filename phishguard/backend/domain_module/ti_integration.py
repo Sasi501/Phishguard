@@ -110,17 +110,69 @@ def _cache_set(key: str, payload, ttl: int | None = None) -> None:
 
 # ── Individual feed fetchers ──────────────────────────────────────────────
 
+def _normalize_feed_url(raw: str) -> str | None:
+    """Validate one untrusted feed line → canonical http(s) URL or None.
+
+    Feed content is data only: non-URL lines, oversized payloads, control
+    characters and non-http(s) schemes are dropped before indexing.
+    """
+    if not raw:
+        return None
+    line = raw.strip().strip('"').strip("'")
+    if not line or len(line) > 2048:
+        return None
+    if any(ord(c) < 0x20 or c == "\x7f" for c in line):
+        return None
+    low = line.lower()
+    if not (low.startswith("http://") or low.startswith("https://")):
+        return None
+    rest = line.split("://", 1)[1]
+    if not rest or " " in rest or "\t" in rest:
+        return None
+    return line.lower()
+
+
+def _feed_domain(url: str) -> str:
+    parsed = urlparse(url)
+    return parsed.netloc.split(":")[0].lower() if parsed.netloc else ""
+
+
+def _bump_source_status(source: str, entries: int) -> None:
+    """Record per-source success telemetry (entries indexed, last success)."""
+    with _INDEX_LOCK:
+        entry = _TI_SOURCE_STATUS.setdefault(source, {})
+        entry["status"] = "available"
+        entry.pop("reason", None)
+        entry["entries_indexed"] = entries
+        entry["last_success"] = time.time()
+
+
+def _pinned_get(url: str, timeout: int):
+    """M37: feed fetch over the pinned transport.
+
+    Every redirect hop is re-resolved and re-validated at connect time by the
+    adapter; unsafe destinations raise and are handled by the callers'
+    ``except Exception`` paths (feed marked unavailable — fail closed).
+    """
+    from netsec.pinning import pinned_requests_session
+    session = pinned_requests_session()
+    try:
+        return session.get(url, timeout=timeout)
+    finally:
+        session.close()
+
+
 def fetch_openphish_feed(timeout: int = 10) -> list:
     """Fetch OpenPhish plain-text URL feed (one URL per line)."""
     try:
-        resp = requests.get(OPENPHISH_FEED_URL, timeout=timeout)
+        resp = _pinned_get(OPENPHISH_FEED_URL, timeout)
         if resp.status_code == 200:
-            _set_source_status("openphish", "available")
-            return [
-                line.strip()
-                for line in resp.text.splitlines()
-                if line.strip() and not line.startswith("#")
+            urls = [
+                u for u in (_normalize_feed_url(line) for line in resp.text.splitlines())
+                if u
             ]
+            _bump_source_status("openphish", len(urls))
+            return urls
         _set_source_status(
             "openphish", "unavailable", f"Feed returned HTTP {resp.status_code}."
         )
@@ -133,18 +185,18 @@ def fetch_openphish_feed(timeout: int = 10) -> list:
 def fetch_urlhaus_feed(timeout: int = 10) -> list:
     """Fetch URLhaus recent CSV feed."""
     try:
-        resp = requests.get(URLHAUS_FEED_URL, timeout=timeout)
+        resp = _pinned_get(URLHAUS_FEED_URL, timeout)
         if resp.status_code == 200:
-            _set_source_status("urlhaus", "available")
             urls: list = []
             for line in resp.text.splitlines():
                 if line.startswith("#") or not line.strip():
                     continue
                 parts = line.split('","')
                 if len(parts) >= 3:
-                    raw_url = parts[2].strip('"').strip()
-                    if raw_url.startswith("http"):
-                        urls.append(raw_url)
+                    u = _normalize_feed_url(parts[2])
+                    if u:
+                        urls.append(u)
+            _bump_source_status("urlhaus", len(urls))
             return urls
         _set_source_status(
             "urlhaus", "unavailable", f"Feed returned HTTP {resp.status_code}."
@@ -163,7 +215,7 @@ def fetch_phishtank_csv(timeout: int = 10) -> str | None:
         _set_source_status("phishtank", "available")
         return cached
     try:
-        resp = requests.get(PHISHTANK_FEED_URL, timeout=timeout)
+        resp = _pinned_get(PHISHTANK_FEED_URL, timeout)
         if resp.status_code == 200:
             _cache_set(cache_key, resp.text)
             _set_source_status("phishtank", "available")
@@ -237,6 +289,7 @@ def sync_threat_feeds_now() -> dict:
 
         # 3. PhishTank
         pt_text = _fetch_phishtank_csv()
+        pt_count = 0
         if pt_text:
             reader = csv.reader(io.StringIO(pt_text))
             next(reader, None)  # skip header
@@ -245,18 +298,20 @@ def sync_threat_feeds_now() -> dict:
                     continue
                 pt_url: str | None = None
                 for field in row:
-                    candidate = field.strip().strip('"').strip("'")
-                    if candidate.startswith("http://") or candidate.startswith("https://"):
+                    candidate = _normalize_feed_url(field)
+                    if candidate:
                         pt_url = candidate
                         break
                 if not pt_url:
                     continue
+                pt_count += 1
                 new_urls.add(pt_url.lower())
                 parsed = urlparse(pt_url)
                 dom = parsed.netloc.split(":")[0].lower() if parsed.netloc else ""
                 if dom:
                     new_domains.add(dom)
                     new_source_map.setdefault(dom, set()).add("phishtank")
+            _bump_source_status("phishtank", pt_count)
 
         # Atomically swap in the new index.
         with _INDEX_LOCK:

@@ -14,7 +14,19 @@ import EngineSignalCard from './components/EngineSignalCard'
 import ModelRegistryPanel from './components/ModelRegistryPanel'
 import ModelEvaluationCenter from './components/ModelEvaluationCenter'
 import EvidenceMatrix from './components/EvidenceMatrix'
+import VisualIntelPanel from './components/VisualIntelPanel'
 import ScanAnalytics from './components/ScanAnalytics'
+import CampaignPanel from './components/CampaignPanel'
+import PhaseIIPanel from './components/PhaseIIPanel'
+import GraphPanel from './components/GraphPanel'
+import IntelPanel from './components/IntelPanel'
+import EmailPanel from './components/EmailPanel'
+import SocPanel from './components/SocPanel'
+import InvestigationsPanel from './components/InvestigationsPanel'
+import HuntPanel from './components/HuntPanel'
+import CompliancePanel from './components/CompliancePanel'
+import EarlyWarnPanel from './components/EarlyWarnPanel'
+import GlobalDashboard from './components/GlobalDashboard'
 import ScanHistory from './components/ScanHistory'
 import ErrorBanner from './components/ErrorBanner'
 import HITLLabelingPanel from './components/HITLLabelingPanel'
@@ -66,6 +78,17 @@ function App() {
   const [showSettings, setShowSettings] = useState(false)
   const [showEvaluation, setShowEvaluation] = useState(false)
   const [showAnalytics, setShowAnalytics] = useState(false)
+  const [showCampaigns, setShowCampaigns] = useState(false)
+  const [showPhaseII, setShowPhaseII] = useState(false)
+  const [showGraph, setShowGraph] = useState(false)
+  const [showIntel, setShowIntel] = useState(false)
+  const [showEmail, setShowEmail] = useState(false)
+  const [showSoc, setShowSoc] = useState(false)
+  const [showInvestigations, setShowInvestigations] = useState(false)
+  const [showHunt, setShowHunt] = useState(false)
+  const [showCompliance, setShowCompliance] = useState(false)
+  const [showEarlyWarn, setShowEarlyWarn] = useState(false)
+  const [showDashboard, setShowDashboard] = useState(false)
   const [showScanner, setShowScanner] = useState(false)
 
   // Back to dashboard handler
@@ -87,10 +110,32 @@ function App() {
         onToggleSettings={() => setShowSettings(s => !s)}
         onToggleEvaluation={() => setShowEvaluation(s => !s)}
         onToggleAnalytics={() => setShowAnalytics(s => !s)}
+        onToggleCampaigns={() => setShowCampaigns(s => !s)}
+        onTogglePhaseII={() => setShowPhaseII(s => !s)}
+        onToggleGraph={() => setShowGraph(s => !s)}
+        onToggleIntel={() => setShowIntel(s => !s)}
+        onToggleEmail={() => setShowEmail(s => !s)}
+        onToggleSoc={() => setShowSoc(s => !s)}
+        onToggleInvestigations={() => setShowInvestigations(s => !s)}
+        onToggleHunt={() => setShowHunt(s => !s)}
+        onToggleCompliance={() => setShowCompliance(s => !s)}
+        onToggleEarlyWarn={() => setShowEarlyWarn(s => !s)}
+        onToggleDashboard={() => setShowDashboard(s => !s)}
         isRegistryOpen={showRegistry}
         isHITLOpen={showHITL}
         isEvaluationOpen={showEvaluation}
         isAnalyticsOpen={showAnalytics}
+        isCampaignsOpen={showCampaigns}
+        isPhaseIIOpen={showPhaseII}
+        isGraphOpen={showGraph}
+        isIntelOpen={showIntel}
+        isEmailOpen={showEmail}
+        isSocOpen={showSoc}
+        isInvestigationsOpen={showInvestigations}
+        isHuntOpen={showHunt}
+        isComplianceOpen={showCompliance}
+        isEarlyWarnOpen={showEarlyWarn}
+        isDashboardOpen={showDashboard}
       />
       <main className={`app-main ${viewMode === 'advanced' ? 'app-main--advanced' : ''}`}>
         {analysis.error && !activeEntry && (
@@ -169,6 +214,10 @@ function App() {
                     <img src={`data:image/jpeg;base64,${displayResult.thumbnail_base64}`} alt="Page thumbnail" />
                   </div>
                 )}
+
+                {(displayResult.visual_intel || displayResult.visual_intelligence) && (
+                  <VisualIntelPanel intel={displayResult.visual_intel ?? displayResult.visual_intelligence} />
+                )}
               </>
             )}
           </div>
@@ -178,6 +227,17 @@ function App() {
         )}
         {viewMode === 'advanced' && <EngineStatus />}
         {showAnalytics && <ScanAnalytics entries={history} />}
+        {showCampaigns && <CampaignPanel />}
+        {showPhaseII && <PhaseIIPanel />}
+        {showGraph && <GraphPanel />}
+        {showIntel && <IntelPanel />}
+        {showEmail && <EmailPanel />}
+        {showSoc && <SocPanel />}
+        {showInvestigations && <InvestigationsPanel />}
+        {showHunt && <HuntPanel />}
+        {showCompliance && <CompliancePanel />}
+        {showEarlyWarn && <EarlyWarnPanel />}
+        {showDashboard && <GlobalDashboard />}
         {showEvaluation && <ModelEvaluationCenter />}
         {showRegistry && <ModelRegistryPanel />}
         {showHITL && <HITLLabelingPanel />}

@@ -17,10 +17,10 @@ class ScreenshotPipelineTests(unittest.TestCase):
                  'domain_module.redirect_unwrapper.validate_url_for_fetch',
                  side_effect=ValueError('Unsafe destination resolved to blocked address: 127.0.0.1'),
              ), \
-             patch('requests.get') as mock_get:
+             patch('netsec.pinning.pinned_requests_session') as mock_session_factory:
             result = capture_screenshot('http://127.0.0.1:8000/api/scan/')
 
-        mock_get.assert_not_called()
+        mock_session_factory.assert_not_called()
         self.assertFalse(result['is_real_screenshot'])
         self.assertIn('Unsafe destination', result['error'])
 

@@ -1,0 +1,351 @@
+{
+  "milestone": "M41",
+  "generated_utc": "2026-11-30T04:30:57.647856+00:00",
+  "evaluations": {
+    "unseen_feed": {
+      "description": "Production model on post-training feed snapshot (unseen URLs; domain overlap with training corpus measured separately).",
+      "snapshot": "D:\\Works\\phishguard\\phishguard\\backend\\eval_data\\snapshots\\2026-11-30",
+      "n": 8000,
+      "feature_extraction_s": 0.4,
+      "mean_latency_ms_per_url": 0.001,
+      "overall": {
+        "n": 8000,
+        "positives": 4000,
+        "negatives": 4000,
+        "threshold": 0.5,
+        "precision": 0.49,
+        "recall": 0.9605,
+        "f1": 0.6489,
+        "pr_auc": 0.9626,
+        "roc_auc": 0.9324,
+        "brier": 0.4923,
+        "ece": 0.5053,
+        "fpr": 0.9998,
+        "confusion_matrix": {
+          "tn": 1,
+          "fp": 3999,
+          "fn": 158,
+          "tp": 3842
+        },
+        "mean_latency_ms_per_url": 0.001
+      },
+      "overall_ci": {
+        "f1_95ci": [
+          0.6385,
+          0.66
+        ],
+        "fpr_95ci": [
+          0.9992,
+          1.0
+        ],
+        "bootstraps": 500
+      },
+      "domain_novel": {
+        "n": 1260,
+        "positives": 1166,
+        "negatives": 94,
+        "threshold": 0.5,
+        "precision": 0.9183,
+        "recall": 0.8971,
+        "f1": 0.9076,
+        "pr_auc": 0.9864,
+        "roc_auc": 0.8343,
+        "brier": 0.1404,
+        "ece": 0.1527,
+        "fpr": 0.9894,
+        "confusion_matrix": {
+          "tn": 1,
+          "fp": 93,
+          "fn": 120,
+          "tp": 1046
+        }
+      },
+      "domain_seen": {
+        "n": 6740,
+        "positives": 2834,
+        "negatives": 3906,
+        "threshold": 0.5,
+        "precision": 0.4172,
+        "recall": 0.9866,
+        "f1": 0.5864,
+        "pr_auc": 0.9801,
+        "roc_auc": 0.9697,
+        "brier": 0.5581,
+        "ece": 0.5714,
+        "fpr": 1.0,
+        "confusion_matrix": {
+          "tn": 0,
+          "fp": 3906,
+          "fn": 38,
+          "tp": 2796
+        }
+      },
+      "canonical_path_variant": {
+        "description": "Same URLs with empty path normalised to '/'. Isolates the path_length=0 out-of-distribution failure on bare-domain legit URLs.",
+        "overall": {
+          "n": 8000,
+          "positives": 4000,
+          "negatives": 4000,
+          "threshold": 0.5,
+          "precision": 0.9974,
+          "recall": 0.9437,
+          "f1": 0.9698,
+          "pr_auc": 0.9946,
+          "roc_auc": 0.9929,
+          "brier": 0.0233,
+          "ece": 0.0174,
+          "fpr": 0.0025,
+          "confusion_matrix": {
+            "tn": 3990,
+            "fp": 10,
+            "fn": 225,
+            "tp": 3775
+          },
+          "mean_latency_ms_per_url": 0.001
+        },
+        "by_feed": {}
+      },
+      "by_feed": {
+        "phishing_feeds": {
+          "n": 4000,
+          "positives": 4000,
+          "negatives": 0,
+          "threshold": 0.5,
+          "precision": 1.0,
+          "recall": 0.9605,
+          "f1": 0.9799,
+          "pr_auc": null,
+          "roc_auc": null,
+          "brier": 0.0294,
+          "ece": 0.0368,
+          "fpr": null,
+          "confusion_matrix": {
+            "tn": 0,
+            "fp": 0,
+            "fn": 158,
+            "tp": 3842
+          }
+        },
+        "tranco_legit": {
+          "n": 4000,
+          "positives": 0,
+          "negatives": 4000,
+          "threshold": 0.5,
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "pr_auc": null,
+          "roc_auc": null,
+          "brier": 0.9552,
+          "ece": 0.9771,
+          "fpr": 0.9998,
+          "confusion_matrix": {
+            "tn": 1,
+            "fp": 3999,
+            "fn": 0,
+            "tp": 0
+          }
+        }
+      },
+      "threshold_sweep": [
+        {
+          "threshold": 0.3,
+          "precision": 0.4925,
+          "recall": 0.9702,
+          "f1": 0.6533,
+          "fpr": 1.0
+        },
+        {
+          "threshold": 0.4,
+          "precision": 0.4912,
+          "recall": 0.9655,
+          "f1": 0.6512,
+          "fpr": 1.0
+        },
+        {
+          "threshold": 0.5,
+          "precision": 0.49,
+          "recall": 0.9605,
+          "f1": 0.6489,
+          "fpr": 0.9998
+        },
+        {
+          "threshold": 0.6,
+          "precision": 0.4893,
+          "recall": 0.9577,
+          "f1": 0.6477,
+          "fpr": 0.9998
+        },
+        {
+          "threshold": 0.7,
+          "precision": 0.4884,
+          "recall": 0.9545,
+          "f1": 0.6462,
+          "fpr": 0.9998
+        },
+        {
+          "threshold": 0.8,
+          "precision": 0.4882,
+          "recall": 0.9535,
+          "f1": 0.6458,
+          "fpr": 0.9995
+        },
+        {
+          "threshold": 0.9,
+          "precision": 0.4894,
+          "recall": 0.951,
+          "f1": 0.6462,
+          "fpr": 0.9922
+        }
+      ],
+      "reliability_bins": [
+        {
+          "bin": "0.0-0.1",
+          "n": 75,
+          "mean_pred": 0.0316,
+          "observed_rate": 1.0
+        },
+        {
+          "bin": "0.1-0.2",
+          "n": 22,
+          "mean_pred": 0.1357,
+          "observed_rate": 1.0
+        },
+        {
+          "bin": "0.2-0.3",
+          "n": 22,
+          "mean_pred": 0.2536,
+          "observed_rate": 1.0
+        },
+        {
+          "bin": "0.3-0.4",
+          "n": 19,
+          "mean_pred": 0.3502,
+          "observed_rate": 1.0
+        },
+        {
+          "bin": "0.4-0.5",
+          "n": 21,
+          "mean_pred": 0.4475,
+          "observed_rate": 0.9524
+        },
+        {
+          "bin": "0.5-0.6",
+          "n": 11,
+          "mean_pred": 0.5351,
+          "observed_rate": 1.0
+        },
+        {
+          "bin": "0.6-0.7",
+          "n": 13,
+          "mean_pred": 0.6607,
+          "observed_rate": 1.0
+        },
+        {
+          "bin": "0.7-0.8",
+          "n": 5,
+          "mean_pred": 0.751,
+          "observed_rate": 0.8
+        },
+        {
+          "bin": "0.8-0.9",
+          "n": 39,
+          "mean_pred": 0.8725,
+          "observed_rate": 0.2564
+        },
+        {
+          "bin": "0.9-1.0",
+          "n": 7773,
+          "mean_pred": 0.9883,
+          "observed_rate": 0.4894
+        }
+      ]
+    },
+    "domain_holdout_experimental": {
+      "description": "EXPERIMENTAL CatBoost retrained on a registrable-domain-disjoint split. Measures generalization to unseen domains within the same data era. NOT the production model.",
+      "config": {
+        "iterations": 400,
+        "learning_rate": 0.08,
+        "depth": 8,
+        "l2_leaf_reg": 3,
+        "auto_class_weights": "Balanced",
+        "split": "registrable-domain grouped, seed 42"
+      },
+      "train_domains": 48528,
+      "test_domains": 12131,
+      "n": 24132,
+      "positives": 14075,
+      "negatives": 10057,
+      "threshold": 0.5,
+      "precision": 0.9874,
+      "recall": 0.9823,
+      "f1": 0.9849,
+      "pr_auc": 0.9985,
+      "roc_auc": 0.9975,
+      "brier": 0.0133,
+      "ece": 0.0061,
+      "fpr": 0.0175,
+      "confusion_matrix": {
+        "tn": 9881,
+        "fp": 176,
+        "fn": 249,
+        "tp": 13826
+      },
+      "ci": {
+        "f1_95ci": [
+          0.9834,
+          0.9861
+        ],
+        "fpr_95ci": [
+          0.0151,
+          0.0199
+        ],
+        "bootstraps": 300
+      }
+    },
+    "class_imbalance_analysis": {
+      "unseen_feed": {
+        "precision_at_prev_0.01": 0.0096,
+        "precision_at_prev_0.05": 0.0481,
+        "precision_at_prev_0.1": 0.0965,
+        "note": "Train/test corpora are ~50/50 balanced; real-world phishing prevalence is far lower. Precision_at_prev_* applies the measured TPR/FPR at threshold 0.5 under assumed prevalences \u2014 an approximation, not a measured deployment metric."
+      },
+      "domain_holdout": {
+        "precision_at_prev_0.01": 0.3618,
+        "precision_at_prev_0.05": 0.7471,
+        "precision_at_prev_0.1": 0.8618,
+        "note": "Train/test corpora are ~50/50 balanced; real-world phishing prevalence is far lower. Precision_at_prev_* applies the measured TPR/FPR at threshold 0.5 under assumed prevalences \u2014 an approximation, not a measured deployment metric."
+      }
+    },
+    "feature_drift": {
+      "description": "PSI per feature: training corpus (dataset.csv) vs fresh feed snapshot. PSI>0.25 conventionally significant; PSI>0.10 worth monitoring.",
+      "psi_by_feature": {
+        "url_length": 0.1775,
+        "hostname_length": 0.1545,
+        "path_length": 2.8739,
+        "query_length": 0.0042,
+        "num_query_params": 0.0367,
+        "num_dots": 0.1401,
+        "num_hyphens": 0.002,
+        "num_at": 0.0001,
+        "num_special_chars": 0.0009,
+        "num_digits_in_domain": 0.0121,
+        "has_ip_address": 0.001,
+        "entropy": 0.1035,
+        "suspicious_keywords": 0.0024,
+        "uses_https": 0.0
+      },
+      "max_psi": 2.8739,
+      "significant_features": [
+        "path_length"
+      ]
+    },
+    "score_distribution": {
+      "unseen_feed_mean_score": 0.9702,
+      "unseen_feed_pos_rate_at_0.5": 0.9801,
+      "domain_holdout_mean_score": 0.5877,
+      "domain_holdout_pos_rate_at_0.5": 0.5802,
+      "note": "Balanced eval sets -> ~0.5 pos-rate expected; deviation indicates score-distribution shift, not necessarily drift in the wild."
+    }
+  }
+}

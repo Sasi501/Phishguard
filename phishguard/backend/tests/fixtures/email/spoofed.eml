@@ -1,0 +1,27 @@
+From: "PayPal Support" <security@paypa1-verify.xyz>
+To: victim@example.com
+Subject: Urgent: Verify your PayPal account immediately
+Reply-To: <harvest@collect.evil-cdn.example.net>
+Return-Path: <bounce@sendgrid.example.net>
+Date: Mon, 01 Jan 2024 10:00:00 +0000
+Message-ID: <abc123@paypa1-verify.xyz>
+Authentication-Results: mx.example.com; spf=fail smtp.mailfrom=paypa1-verify.xyz; dkim=fail header.i=@paypa1-verify.xyz; dmarc=fail header.from=paypa1-verify.xyz
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="B1"
+
+--B1
+Content-Type: text/html; charset="utf-8"
+
+<html><body>
+<h1>PayPal</h1>
+<p>We noticed unusual sign-in activity. Verify your account within 24 hours.</p>
+<p><a href="https://paypa1-verify.xyz/login?next=https://evil.example.org">Click here to verify</a></p>
+<p>Call 1-800-SCAM if you have questions.</p>
+</body></html>
+--B1
+Content-Type: application/pdf; name="invoice.pdf"
+Content-Disposition: attachment; filename="invoice.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQK
+--B1--

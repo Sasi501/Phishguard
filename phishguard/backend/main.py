@@ -17,7 +17,7 @@ import secrets
 import time
 from urllib.parse import urlparse
 
-from db import init_db, get_db, hash_password, verify_password
+from db import init_db, get_db, hash_password, verify_password, PersistenceUnavailable
 
 logger = logging.getLogger("phishguard.health")
 
@@ -84,13 +84,18 @@ def _validate_auth_token(token: Optional[str]) -> Optional[str]:
     if not token or "." not in token:
         return None
     payload_b64, sig_b64 = token.split(".", 1)
+    try:
+        payload_bytes = base64.urlsafe_b64decode(
+            payload_b64 + "=" * (-len(payload_b64) % 4))
+    except Exception:
+        return None
     expected_sig = base64.urlsafe_b64encode(
-        hmac.new(APP_SECRET_KEY.encode("utf-8"), base64.urlsafe_b64decode(payload_b64 + "=" * (-len(payload_b64) % 4)), hashlib.sha256).digest()
+        hmac.new(APP_SECRET_KEY.encode("utf-8"), payload_bytes, hashlib.sha256).digest()
     ).decode("ascii").rstrip("=")
     if not hmac.compare_digest(sig_b64, expected_sig):
         return None
     try:
-        payload = json.loads(base64.urlsafe_b64decode(payload_b64 + "=" * (-len(payload_b64) % 4)))
+        payload = json.loads(payload_bytes)
     except Exception:
         return None
     exp = payload.get("exp")
@@ -112,6 +117,14 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Trusted-host validation — only enforced when TRUSTED_HOSTS is configured
+# (comma-separated). Production deployments SHOULD set this; local dev can
+# leave it unset. Prevents DNS-rebinding-style Host-header abuse.
+_trusted_hosts = [h.strip() for h in os.environ.get("TRUSTED_HOSTS", "").split(",") if h.strip()]
+if _trusted_hosts:
+    from fastapi.middleware.trustedhost import TrustedHostMiddleware
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=_trusted_hosts)
 
 # Rate limiter — Redis-backed when REDIS_URL is set, falls back to in-memory
 RATE_LIMIT_WINDOW = int(os.environ.get('RATE_LIMIT_WINDOW', 60))  # seconds
@@ -169,6 +182,35 @@ async def rate_limiter(request: Request, call_next):
     return await call_next(request)
 
 
+@app.middleware("http")
+async def persistence_backend_header(request: Request, call_next):
+    """M38: every API response declares which persistence backend served it.
+
+    Values: ``mongodb`` (durable), ``memory`` (temporary dev fallback —
+    NOT durable), ``unavailable``/``unknown``.  Additive header only; no
+    contract change.  Never exposes connection strings or credentials.
+    """
+    response = await call_next(request)
+    try:
+        from phase2_store import current_backend
+        backend = current_backend()
+        response.headers["X-PhishGuard-Persistence"] = (
+            backend if backend in ("mongodb", "memory") else "unknown")
+    except Exception:
+        pass
+    return response
+
+
+@app.exception_handler(PersistenceUnavailable)
+async def persistence_unavailable_handler(request: Request, exc: PersistenceUnavailable):
+    """M38: strict-mode persistence failures surface as honest 503s."""
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "Persistence backend unavailable",
+                 "persistence": "unavailable"},
+    )
+
+
 # Admin dependency for protecting sensitive endpoints (use ADMIN_API_KEY env var)
 from fastapi import Depends, Header
 
@@ -180,6 +222,22 @@ def require_admin(x_admin_key: str = Header(None, alias="X-ADMIN-KEY")):
     if x_admin_key != expected:
         raise HTTPException(status_code=403, detail='Forbidden')
     return True
+
+
+def require_analyst(authorization: Optional[str] = Header(None)):
+    """Require a valid signed auth token (issued by /api/login/ or /api/register/).
+
+    Returns the authenticated username — callers must use THIS identity, never
+    a client-supplied analyst name, so feedback provenance cannot be spoofed.
+    """
+    token = None
+    if authorization and authorization.lower().startswith("bearer "):
+        token = authorization.split(" ", 1)[1].strip()
+    username = _validate_auth_token(token)
+    if not username:
+        raise HTTPException(status_code=401,
+                            detail="Valid analyst auth token required")
+    return username
 
 class TextRequest(BaseModel):
     text: str
@@ -201,6 +259,14 @@ async def health_check():
         except Exception as exc:
             logger.warning("MongoDB readiness check failed: %s", exc)
 
+    # M38: explicit persistence health — mode, reachability, fallback volume.
+    try:
+        from phase2_store import store_health
+        persistence = await store_health()
+    except Exception:
+        persistence = {"state": "unavailable", "mode": "auto",
+                       "reachable": False}
+
     def readiness(ready: bool, reason: str | None = None) -> dict:
         status = {"ready": ready}
         if reason:
@@ -210,6 +276,11 @@ async def health_check():
     return {
         "status": "ok",
         "service": "PhishGuard FastAPI",
+        # M56 — versioned API contract marker. Clients may assert this
+        # to detect incompatible backends; additive only, bump on
+        # breaking response-shape changes.
+        "api_contract_version": "1.0",
+        "persistence": persistence,
         "engines": {
             "url_ml": readiness(ML_READY),
             "nlp": readiness(NLP_READY),
@@ -256,7 +327,7 @@ async def api_ti_status():
     from domain_module.ti_integration import get_ti_feed_status
     return get_ti_feed_status()
 
-@app.post("/api/ti/refresh/")
+@app.post("/api/ti/refresh/", dependencies=[Depends(require_admin)])
 async def api_ti_refresh():
     """Trigger live sync of OpenPhish, PhishTank, and URLhaus feeds into fast O(1) memory index."""
     from domain_module.ti_integration import sync_threat_feeds_now
@@ -347,12 +418,21 @@ async def analyze_text(request: TextRequest):
         raise _internal_error(e)
 
 @app.post("/api/analyze-vision/")
-async def analyze_vision(image: UploadFile = File(...)):
+async def analyze_vision(image: UploadFile = File(...),
+                         url: Optional[str] = Form(None)):
     if not VISION_READY:
         raise HTTPException(status_code=503, detail="Vision Engine is not available yet.")
     try:
         image_bytes = await _validate_image(image)
         result = analyze_image_with_vision(image_bytes)
+        # M40 — additive visual brand-intelligence evidence (never a verdict).
+        try:
+            from vision_module.visual_intel import analyze_visual_intelligence
+            result["visual_intel"] = analyze_visual_intelligence(
+                image_bytes, page_url=url or "",
+                input_scope="submitted_image")
+        except Exception:
+            pass
         return result
     except HTTPException:
         raise
@@ -454,24 +534,38 @@ async def unwrap_redirect_endpoint(request: DomainRequest):
         except Exception:
             pass
         
+        # SECURITY: Sanitize error messages, blocked_reason, and URLs before API response
+        from domain_module.domain_service import _extract_safe_error_codes, _sanitize_blocked_reason
+        from domain_module.url_sanitizer import sanitize_url, sanitize_redirect_chain
+        
+        raw_errors = unwrap_result.get("errors", [])
+        safe_errors = _extract_safe_error_codes(raw_errors)
+        raw_blocked_reason = unwrap_result.get("blocked_reason")
+        safe_blocked_reason = _sanitize_blocked_reason(raw_blocked_reason)
+        
+        # Sanitize all URLs
+        safe_original_url = sanitize_url(request.url)
+        safe_final_url = sanitize_url(final_url)
+        safe_redirect_chain = sanitize_redirect_chain(unwrap_result.get("redirect_chain", []))
+        
         return {
-            "original_url": request.url,
-            "final_url": final_url,
+            "original_url": safe_original_url,  # Sanitized
+            "final_url": safe_final_url,  # Sanitized
             "is_shortener": is_shortener,
-            "redirect_chain": unwrap_result.get("redirect_chain", []),
+            "redirect_chain": safe_redirect_chain,  # Sanitized
             "num_redirects": unwrap_result.get("num_redirects", 0),
             "loop_detected": unwrap_result.get("loop_detected", False),
             "suspicious_redirects": unwrap_result.get("suspicious_redirects", False),
             "resolution_state": unwrap_result.get("resolution_state", "failed"),
-            "blocked_reason": unwrap_result.get("blocked_reason"),
+            "blocked_reason": safe_blocked_reason,  # Sanitized generic message
             "status": "restricted" if blocked else "available",
             "has_meta_refresh": any(
                 hop.get("note") == "meta_refresh" 
-                for hop in unwrap_result.get("redirect_chain", [])
+                for hop in safe_redirect_chain
             ),
             "domain_risk": risk,
             "domain_metadata": metadata,
-            "errors": unwrap_result.get("errors", []),
+            "errors": safe_errors,  # Safe error codes only, never raw exceptions
         }
     except Exception as e:
         raise _internal_error(e)
@@ -523,7 +617,7 @@ async def api_list_versions(name: str):
             out.append({'version': v, 'metadata': meta, 'artifact': os.path.basename(artifact) if artifact else None, 'size': size})
         return {'name': name, 'versions': out}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise _internal_error(e)
 
 
 @app.get('/api/registry/models/{name}/versions/{version}/artifact', dependencies=[Depends(require_admin)])
@@ -564,11 +658,30 @@ async def api_promote_model(name: str = Form(...), version: Optional[str] = Form
         raise _internal_error(e)
 
 
+async def _auto_investigation(kind: str, target: str, result: dict,
+                              filename: str = "") -> None:
+    """M34 opt-in: record a unified investigation for a modality result.
+    Best-effort — never breaks the analysis response."""
+    try:
+        from investigation_module.service import auto_record
+        uid = await auto_record(kind, target, result, client="api",
+                                filename=filename)
+        if uid:
+            result["unified_investigation_id"] = uid
+    except Exception:
+        pass
+
+
+def _wants_investigation(flag: Optional[str]) -> bool:
+    return str(flag or "").strip().lower() in ("1", "true", "yes", "on")
+
+
 @app.post("/api/analyze-ensemble/")
 async def analyze_ensemble(
     url: str = Form(...),
     text: Optional[str] = Form(None),
-    image: Optional[UploadFile] = File(None)
+    image: Optional[UploadFile] = File(None),
+    record_investigation: Optional[str] = Form(None),
 ):
     if not ENSEMBLE_READY:
         raise HTTPException(status_code=503, detail="Ensemble Engine is not available yet.")
@@ -642,9 +755,40 @@ async def analyze_ensemble(
             image_bytes=vision_image_bytes,
             vision_status=vision_status,
         )
+
+        # M40 — additive visual brand-intelligence evidence over the same
+        # image bytes the vision engine scored (submitted or captured).
+        # Evidence-only: never mutates ensemble scores or verdicts.
+        if vision_image_bytes:
+            try:
+                from vision_module.visual_intel import analyze_visual_intelligence
+                scope = (vision_status or {}).get("input_scope", "submitted_image")
+                result["visual_intel"] = analyze_visual_intelligence(
+                    vision_image_bytes, page_url=url, input_scope=scope)
+            except Exception as vi_exc:
+                logger.warning("Visual intelligence failed: %s", vi_exc)
+        
+        # Defense-in-depth: ensure no HTML content leaks into API response
+        # (Primary filtering already done in fusion_engine.py)
+        if 'redirect_analysis' in result and result['redirect_analysis']:
+            html_fields = ['html_content', 'html_size_bytes', 'html_content_type',
+                          'html_encoding', 'html_capture_status', 'html_capture_error']
+            for field in html_fields:
+                result['redirect_analysis'].pop(field, None)
+        
         # Attach thumbnail if we generated one server-side
         if thumbnail_b64:
             result['thumbnail_base64'] = thumbnail_b64
+
+        # M19 — additive: central calibration view (never mutates scores)
+        try:
+            from intelligence_module.calibration import calibrate_ensemble
+            result['calibration'] = calibrate_ensemble(result)
+        except Exception as cal_exc:
+            logger.warning("Calibration view failed: %s", cal_exc)
+
+        if _wants_investigation(record_investigation):
+            await _auto_investigation("url", url, result)
             
         # Update global stats safely
         try:
@@ -674,11 +818,13 @@ async def scan(
     url: str = Form(...),
     text: Optional[str] = Form(None),
     image: Optional[UploadFile] = File(None),
+    record_investigation: Optional[str] = Form(None),
 ):
     """Legacy endpoint kept for the browser extension.
     It forwards the request to the ensemble analyzer and returns the same payload.
     """
-    return await analyze_ensemble(url=url, text=text, image=image)
+    return await analyze_ensemble(url=url, text=text, image=image,
+                                  record_investigation=record_investigation)
 
 
 # ─── Human-in-the-Loop (HITL) Endpoints ─────────────────────────────────────
@@ -688,7 +834,11 @@ async def api_hitl_submit(
     url: str = Form(...),
     user_label: str = Form(...),
     evidence_snapshot: Optional[str] = Form(None),
+    analyst_user: str = Depends(require_analyst),
 ):
+    """Submit a URL for analyst review. Requires a signed analyst token —
+    anonymous submissions could poison the HITL queue with fabricated
+    labels and evidence snapshots."""
     _validate_url(url)
     if user_label not in ("phishing", "safe", "suspicious"):
         raise HTTPException(status_code=400, detail="Invalid user label. Must be phishing, safe, or suspicious.")
@@ -750,3 +900,2004 @@ async def api_hitl_resolve(
 async def api_hitl_audit_logs():
     from detector.hitl_service import get_audit_logs
     return await get_audit_logs()
+
+
+# ─── Phase II — Adaptive Phishing Discovery, Intelligence & Protection ──────
+
+async def _phase2_full_analysis(url: str) -> dict:
+    """Run the shared Phase II pipeline for one URL.
+
+    Executes: scan context (domain + redirects + Guardian) → Campaign DNA →
+    Behaviour Change → Predictive Intelligence → Forensics. HTML content is
+    used transiently and never persisted or returned.
+    """
+    from phase2_context import build_scan_context
+    from campaign_module.dna import build_dna
+    from campaign_module.service import record_observation, get_campaign
+    from behavior_module.service import record_snapshot
+    from predictive_module.service import assess_emerging_risk
+    from forensic_module.service import generate_report, store_report
+
+    ctx = await build_scan_context(url, include_html=True)
+
+    # Module 2 — Campaign DNA Fingerprinting
+    dna = build_dna(ctx)
+    campaign_result = await record_observation(dna)
+
+    # M18 — Threat Relationship Graph (additive; failures never break Phase II)
+    graph_summary = None
+    try:
+        from graph_module.service import ingest_dna, add_similarity_edges
+        await ingest_dna(dna, campaign_result.get("campaign_id"))
+        sim_edges = await add_similarity_edges(
+            dna, campaign_result.get("campaign_id"))
+        graph_summary = {"ingested": True, "similarity_edges": len(sim_edges)}
+    except Exception as exc:
+        logger.warning("Graph ingest failed for %s: %s", url, exc)
+
+    # Module 3 — Website Behaviour Change Detection
+    behavior_result = await record_snapshot(ctx)
+
+    # Module 4 — Predictive Phishing Intelligence
+    prediction = assess_emerging_risk(
+        ctx,
+        campaign_matches=campaign_result.get("matches") or [],
+        behavior_diff=behavior_result.get("diff"),
+    )
+
+    # Module 5 — AI-Powered Phishing Forensics
+    report = generate_report(
+        ctx,
+        campaign=campaign_result,
+        behavior=behavior_result,
+        prediction=prediction,
+    )
+    await store_report(report)
+
+    return {
+        "url": url,
+        "subject": report["subject"],
+        "campaign_dna": {
+            "campaign_id": campaign_result.get("campaign_id"),
+            "dna": dna,
+            "matches": campaign_result.get("matches") or [],
+            "match_count": campaign_result.get("match_count", 0),
+        },
+        "behaviour_change": {
+            "diff": behavior_result.get("diff"),
+            "history_depth": behavior_result.get("history_depth"),
+            "is_first_observation": behavior_result.get("is_first_observation"),
+        },
+        "predictive_intelligence": prediction,
+        "forensics": {
+            "report_id": report["report_id"],
+            "overall_assessment": report["overall_assessment"],
+            "risk_factors": report["risk_factors"],
+            "narrative": report["narrative"],
+            "timeline": report["timeline"],
+            "sections": report["sections"],
+        },
+        "engine_evidence": {
+            "domain_score": ctx.get("domain_score"),
+            "domain_signals": ctx.get("domain_signals") or [],
+            "ti_details": ctx.get("ti_details"),
+            "guardian": {
+                "analysis_status": (ctx.get("guardian") or {}).get("analysis_status"),
+                "overall_risk_score": (ctx.get("guardian") or {}).get("overall_risk_score"),
+                "credential_forms": (ctx.get("guardian") or {}).get("credential_forms"),
+            } if ctx.get("guardian") else None,
+            "errors": ctx.get("errors") or [],
+        },
+        # M17 — additive: unknown-threat discovery + brand impersonation.
+        # Pure evidence fusion over the same ctx; never overrides verdicts.
+        "discovery": _discovery_from_context(ctx, url),
+        # M18 — additive: relationship-graph ingestion summary
+        "graph": graph_summary,
+        # M28 — additive: advanced detection evidence (DOM/JS/brand/redirect/
+        # credential-behaviour). Evidence signals only — never a verdict.
+        "advanced_detection": ctx.get("advanced_detection"),
+        # M40 — additive: visual brand-intelligence. Requires a real captured
+        # screenshot; explicit unavailable state otherwise. Evidence-only.
+        "visual_intelligence": await _visual_intel_for_url(
+            ctx.get("final_url") or url),
+    }
+
+
+async def _visual_intel_for_url(url: str) -> dict:
+    """M40 — run visual brand intelligence on a captured screenshot.
+
+    Only attempts capture when SCREENSHOT_ENABLED is set (same gate as the
+    ensemble path); otherwise returns an explicit unavailable state. The
+    screenshot pipeline performs its own SSRF validation before fetching.
+    """
+    base = {"detector_id": "visual_brand_intel",
+            "detector_version": "1.0.0"}
+    try:
+        from vision_module.screenshot_pipeline import (
+            SCREENSHOT_ENABLED, capture_screenshot)
+        if not SCREENSHOT_ENABLED:
+            return {**base, "status": "unavailable",
+                    "reason": "screenshot_capture_disabled",
+                    "brand_candidates": [], "features": {}, "metrics": {},
+                    "limitations": ["Visual analysis requires a real captured "
+                                    "screenshot; automatic capture is disabled."]}
+        ss = capture_screenshot(url)
+        img = ss.get("image_bytes") if ss.get("is_real_screenshot") else None
+        if not img:
+            return {**base, "status": "unavailable",
+                    "reason": ss.get("error") or "no_real_screenshot",
+                    "brand_candidates": [], "features": {}, "metrics": {}}
+        from vision_module.visual_intel import analyze_visual_intelligence
+        return analyze_visual_intelligence(
+            img, page_url=url, input_scope="captured_screenshot")
+    except Exception as exc:
+        logger.warning("Visual intelligence unavailable for %s: %s", url, exc)
+        return {**base, "status": "error",
+                "reason": type(exc).__name__,
+                "brand_candidates": [], "features": {}, "metrics": {}}
+
+
+def _discovery_from_context(ctx: dict, url: str) -> dict | None:
+    """Run discovery assessment on an existing Phase II context (additive)."""
+    try:
+        from discovery_module.discovery import assess_discovery
+        dr = ctx.get("domain_result") or {}
+        return assess_discovery({
+            "url": url,
+            "final_url": ctx.get("final_url") or url,
+            "hostname": ctx.get("hostname") or "",
+            "metadata": ctx.get("metadata") or {},
+            "domain_score": ctx.get("domain_score"),
+            "domain_risk_level": dr.get("domain_risk_level"),
+            "domain_signals": ctx.get("domain_signals") or [],
+            "redirect_analysis": ctx.get("redirect_analysis") or {},
+            "guardian": ctx.get("guardian"),
+            "ti_details": ctx.get("ti_details"),
+        })
+    except Exception as exc:
+        logger.warning("Discovery assessment failed for %s: %s", url, exc)
+        return None
+
+
+# ─── M29 — Email Security Intelligence ──────────────────────────────────────
+
+@app.post("/api/email/analyze/")
+async def email_analyze(
+    file: UploadFile = File(...),
+    do_dns: bool = Form(True),
+    record_investigation: Optional[str] = Form(None),
+):
+    """Analyse an uploaded .eml message for phishing/BEC indicators.
+
+    The message is treated as fully untrusted: attachments are never opened
+    or executed, no remote content is loaded, and all output is sanitised.
+    """
+    filename = file.filename or ""
+    if not filename.lower().endswith((".eml", ".msg")):
+        raise HTTPException(status_code=400, detail="Only .eml (and unsupported .msg probe) files are accepted.")
+    try:
+        from email_module.limits import MAX_BASE64_CHARS
+        # Multipart transport bound — generous for base64-free binary upload.
+        max_bytes = MAX_BASE64_CHARS
+        data = await file.read(max_bytes + 1)
+        if len(data) > max_bytes:
+            raise HTTPException(status_code=413, detail="Message exceeds size limit.")
+        from email_module.service import analyze_email, record_email_evidence
+        report = await analyze_email(data, filename=filename, do_dns=do_dns)
+        # Persist compact evidence summary (never bodies/attachments).
+        try:
+            await record_email_evidence(report)
+        except Exception:
+            pass
+        if _wants_investigation(record_investigation):
+            await _auto_investigation("email", report.get("subject") or filename,
+                                      report, filename=filename)
+        return report
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise _internal_error(e)
+
+
+# ─── M30 — Document / Image / QR Intelligence ───────────────────────────────
+
+@app.post("/api/documents/analyze/")
+async def document_analyze(
+    file: UploadFile = File(...),
+    do_ocr: bool = Form(True),
+    record_investigation: Optional[str] = Form(None),
+):
+    """Analyse an uploaded document/image for threat indicators.
+
+    Supported (signature-verified): PNG/JPEG/GIF/BMP/WEBP images, PDF
+    (text + scanned via OCR), DOCX, XLSX, HTML attachments, plain text.
+    Macro-enabled formats are rejected. Nothing is executed and no
+    external content is fetched; all output is sanitised.
+    """
+    filename = file.filename or ""
+    try:
+        from document_module.limits import MAX_DOC_BYTES
+        data = await file.read(MAX_DOC_BYTES + 1)
+        if len(data) > MAX_DOC_BYTES:
+            raise HTTPException(status_code=413, detail="Document exceeds size limit.")
+        from document_module.service import analyze_document, record_document_evidence
+        report = await analyze_document(data, filename=filename, do_ocr=do_ocr)
+        try:
+            await record_document_evidence(report)
+        except Exception:
+            pass
+        if _wants_investigation(record_investigation):
+            await _auto_investigation("document", filename, report,
+                                      filename=filename)
+        return report
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise _internal_error(e)
+
+
+class Phase2Request(BaseModel):
+    url: str
+    record_investigation: bool = False
+
+
+@app.post("/api/phase2/scan/")
+async def phase2_scan(request: Phase2Request):
+    """Full Phase II analysis: campaign DNA, behaviour change, prediction, forensics."""
+    _validate_url_syntax(request.url)
+    try:
+        result = await _phase2_full_analysis(request.url)
+        if request.record_investigation:
+            await _auto_investigation("url", request.url, result)
+        return result
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise _internal_error(e)
+
+
+@app.get("/api/phase2/behavior/history/")
+async def phase2_behavior_history(domain: str):
+    """Return stored behaviour snapshots for a registrable domain."""
+    from behavior_module.service import get_history
+    try:
+        return {"domain": domain, "snapshots": await get_history(domain)}
+    except Exception as e:
+        raise _internal_error(e)
+
+
+@app.get("/api/phase2/campaigns/{campaign_id}")
+async def phase2_campaign_detail(campaign_id: str):
+    """Return a campaign profile and its observed member URLs."""
+    from campaign_module.service import get_campaign
+    try:
+        campaign = await get_campaign(campaign_id)
+        if campaign is None:
+            raise HTTPException(status_code=404, detail="Campaign not found")
+        return campaign
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise _internal_error(e)
+
+
+@app.get("/api/phase2/campaigns/")
+async def phase2_campaigns_list(limit: int = 50):
+    """List known campaigns, most recently seen first."""
+    from campaign_module.service import list_campaigns
+    try:
+        limit = max(1, min(int(limit), 200))
+        return {"campaigns": await list_campaigns(limit=limit)}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise _internal_error(e)
+
+
+@app.post("/api/phase2/campaign/fingerprint/")
+async def phase2_campaign_fingerprint(request: Phase2Request):
+    """Generate a Campaign DNA fingerprint for a URL without recording it."""
+    _validate_url_syntax(request.url)
+    try:
+        from phase2_context import build_scan_context
+        from campaign_module.dna import build_dna
+        ctx = await build_scan_context(request.url, include_html=True)
+        return {"fingerprint": build_dna(ctx)}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise _internal_error(e)
+
+
+class CampaignObserveRequest(BaseModel):
+    url: str
+    record: bool = True
+
+
+@app.post("/api/phase2/campaign/observe/")
+async def phase2_campaign_observe(request: CampaignObserveRequest):
+    """Fingerprint a URL and correlate it against stored observations.
+
+    ``record=true`` persists the observation and campaign membership;
+    ``record=false`` performs a similarity lookup only.
+    """
+    _validate_url_syntax(request.url)
+    try:
+        from phase2_context import build_scan_context
+        from campaign_module.dna import build_dna
+        from campaign_module.service import record_observation, find_similar
+        ctx = await build_scan_context(request.url, include_html=True)
+        dna = build_dna(ctx)
+        if request.record:
+            result = await record_observation(dna)
+            result["fingerprint"] = dna
+            return result
+        return {"fingerprint": dna, "similarity": await find_similar(dna)}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise _internal_error(e)
+
+
+@app.post("/api/phase2/campaign/match/")
+async def phase2_campaign_match(request: Phase2Request):
+    """Similarity lookup only — never persists the observation."""
+    _validate_url_syntax(request.url)
+    try:
+        from phase2_context import build_scan_context
+        from campaign_module.dna import build_dna
+        from campaign_module.service import find_similar
+        ctx = await build_scan_context(request.url, include_html=True)
+        dna = build_dna(ctx)
+        return {"fingerprint": dna, "similarity": await find_similar(dna)}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise _internal_error(e)
+
+
+# ── M18 — Threat Relationship Graph API ──────────────────────────────────────
+
+class GraphEntityRequest(BaseModel):
+    entity_type: str
+    entity_id: str          # raw value, e.g. "evil.com" or "1.2.3.4"
+    depth: int = 1
+
+
+@app.post("/api/graph/neighbors/")
+async def graph_neighbors(request: GraphEntityRequest):
+    """Bounded BFS neighborhood around an entity (depth ≤ 2)."""
+    from graph_module.service import neighbors
+    from graph_module.graph import ENTITY_TYPES
+    try:
+        et = request.entity_type.strip().lower()
+        if et not in ENTITY_TYPES:
+            raise HTTPException(status_code=400,
+                                detail=f"entity_type must be one of {sorted(ENTITY_TYPES)}")
+        return await neighbors(et, request.entity_id, depth=request.depth)
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise _internal_error(e)
+
+
+@app.get("/api/graph/investigation/{domain}")
+async def graph_investigation(domain: str):
+    """Analyst investigation summary + ego graph for a domain."""
+    from graph_module.service import investigation_summary
+    try:
+        return await investigation_summary(domain)
+    except Exception as e:
+        raise _internal_error(e)
+
+
+@app.get("/api/graph/campaign/{campaign_id}")
+async def graph_campaign(campaign_id: str):
+    """Relationship graph for a campaign's member domains."""
+    from graph_module.service import campaign_graph
+    try:
+        result = await campaign_graph(campaign_id)
+        if result.get("error"):
+            raise HTTPException(status_code=404, detail=result["error"])
+        return result
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise _internal_error(e)
+
+
+@app.get("/api/graph/")
+async def graph_filtered(entity_type: str | None = None,
+                         rel_type: str | None = None,
+                         confidence: str | None = None,
+                         limit: int = 100):
+    """Filtered graph retrieval (entities/edges with evidence)."""
+    from graph_module.service import filter_graph
+    try:
+        return await filter_graph(entity_type=entity_type, rel_type=rel_type,
+                                  confidence=confidence, limit=limit)
+    except Exception as e:
+        raise _internal_error(e)
+
+
+# ── M19 — Intelligence management API ────────────────────────────────────────
+
+class CalibrateRequest(BaseModel):
+    ensemble_result: dict
+    extra_signals: Optional[dict] = None
+
+
+@app.post("/api/intel/calibrate/")
+async def intel_calibrate(request: CalibrateRequest):
+    """Central risk calibration view over a stored/passed ensemble result."""
+    from intelligence_module.calibration import calibrate_ensemble
+    try:
+        return calibrate_ensemble(request.ensemble_result,
+                                  request.extra_signals)
+    except Exception as e:
+        raise _internal_error(e)
+
+
+@app.get("/api/intel/feeds/")
+async def intel_feeds():
+    """Threat-feed health: per-source status, freshness, entry counts."""
+    from intelligence_module.feed_manager import feed_health
+    try:
+        return feed_health()
+    except Exception as e:
+        raise _internal_error(e)
+
+
+@app.post("/api/intel/feeds/sync/", dependencies=[Depends(require_admin)])
+async def intel_feeds_sync():
+    """Trigger a feed sync and return updated health telemetry."""
+    from intelligence_module.feed_manager import sync_all
+    try:
+        import asyncio
+        out = await asyncio.to_thread(sync_all)
+        # M53 — feed sync event (global/broadcast).
+        try:
+            from realtime_module.bus import emit_safe
+            await emit_safe("*", "feed.synced", "threat_feeds",
+                            {"index_delta": out.get("index_delta")},
+                            source="feed_manager", dedup_window_s=30)
+        except Exception:
+            pass
+        return out
+    except Exception as e:
+        raise _internal_error(e)
+
+
+@app.get("/api/intel/feeds/reliability/")
+async def intel_feeds_reliability():
+    """M31 — per-source reliability grading (heuristic, labelled)."""
+    from infra_module.reliability import reliability_report
+    try:
+        return reliability_report()
+    except Exception as e:
+        raise _internal_error(e)
+
+
+# ─── M31 — Infrastructure Intelligence ───────────────────────────────────────
+
+class InfraAnalyzeRequest(BaseModel):
+    url: str
+    record: bool = True
+
+
+@app.post("/api/infra/analyze/")
+async def infra_analyze(request: InfraAnalyzeRequest):
+    """Collect DNS/ASN/TLS infrastructure evidence for a URL.
+
+    SSRF-guarded, per-domain rate-limited, all fields carry provenance
+    (state + source + observed_at).  Unavailable data is reported as such.
+    """
+    from infra_module.service import collect_and_record, collect_infrastructure
+    url = (request.url or "").strip()
+    if not url:
+        raise HTTPException(status_code=400, detail="url is required")
+    try:
+        if request.record:
+            result = await collect_and_record(url)
+            report = result.get("report") or {}
+            report["change_monitoring"] = {
+                "stored": result.get("stored", False),
+                "diff": result.get("diff"),
+            }
+            if result.get("network_analysis"):
+                report["network_analysis"] = result["network_analysis"]
+            return report
+        import asyncio
+        return await asyncio.to_thread(collect_infrastructure, url)
+    except Exception as e:
+        raise _internal_error(e)
+
+
+# ─── M31 — Predictive evaluation & drift ─────────────────────────────────────
+
+class PredictiveEvaluateRequest(BaseModel):
+    records: list[dict]
+    model: str = "heuristic"
+    threshold: float = 0.5
+    temporal: bool = False
+
+
+@app.post("/api/predictive/evaluate/")
+async def predictive_evaluate(request: PredictiveEvaluateRequest):
+    """Evaluate predictive scores against labels with temporal splitting.
+
+    Bounded input (≤5000 records).  Metrics undefined for degenerate inputs
+    are reported as null — never fabricated.
+    """
+    from predictive_module.evaluate import (compare_models, evaluate,
+                                            temporal_split)
+    records = request.records or []
+    if len(records) > 5000:
+        raise HTTPException(status_code=413,
+                            detail="Too many records (max 5000)")
+    try:
+        result = {"model": request.model}
+        if request.temporal:
+            split = temporal_split(records)
+            result["temporal_split"] = split
+            result["evaluation"] = evaluate(split["test"], name=request.model,
+                                            threshold=request.threshold)
+        else:
+            result["evaluation"] = evaluate(records, name=request.model,
+                                            threshold=request.threshold)
+        return result
+    except Exception as e:
+        raise _internal_error(e)
+
+
+@app.get("/api/predictive/drift/", dependencies=[Depends(require_analyst)])
+async def predictive_drift(limit: int = 2000, windows: int = 4):
+    """M31 — drift report over analyst feedback joined to scan predictions.
+
+    Analyst-gated: feedback-derived statistics are not public.
+    """
+    from predictive_module.evaluate import drift_report
+    from intelligence_module.evidence import (feedback_history,
+                                               get_evidence)
+    try:
+        limit = max(1, min(int(limit or 2000), 5000))
+        windows = max(2, min(int(windows or 4), 10))
+        fb = await feedback_history(limit=limit)
+        labels = {r.get("scan_id"): r.get("verdict")
+                  for r in (fb.get("feedback") or [])}
+        ev = await get_evidence(limit=limit)
+        # Score proxy: max risk_contribution observed for the scan.
+        scores: dict[str, float] = {}
+        times: dict[str, float] = {}
+        for r in (ev.get("records") or []):
+            sid = r.get("scan_id")
+            rc = r.get("risk_contribution")
+            if sid and isinstance(rc, (int, float)):
+                scores[sid] = max(scores.get(sid, 0.0), float(rc))
+                ts = r.get("timestamp")
+                if isinstance(ts, (int, float)):
+                    times[sid] = max(times.get(sid, 0.0), float(ts))
+        records = [{
+            "score": scores.get(sid),
+            "label": verdict,
+            "timestamp": times.get(sid),
+        } for sid, verdict in labels.items()]
+        report = drift_report(records, windows=windows)
+        report["feedback_records"] = len(records)
+        report["note"] += (" Scores are max observed risk_contribution "
+                           "per scan; feedback without evidence scores "
+                           "are excluded, not imputed.")
+        return report
+    except Exception as e:
+        raise _internal_error(e)
+
+
+# ─── M32 — SOC & Incident Management ─────────────────────────────────────────
+
+async def _soc_actor(analyst: str = Depends(require_analyst)) -> dict:
+    """Authenticated SOC actor: username from token + tenant context derived
+    server-side from org membership (never client input — M33)."""
+    from enterprise_module.context import resolve_principal
+    try:
+        ctx = await resolve_principal(analyst)
+    except Exception:
+        ctx = {"username": analyst, "org_id": "default",
+               "org_role": "analyst", "soc_role": "analyst"}
+    return {"username": ctx["username"], "org_id": ctx["org_id"],
+            "org_role": ctx.get("org_role"),
+            "role": ctx.get("soc_role") or "analyst"}
+
+
+def _soc_error(exc: Exception):
+    if isinstance(exc, LookupError):
+        raise HTTPException(status_code=404, detail=str(exc))
+    if isinstance(exc, PermissionError):
+        raise HTTPException(status_code=403, detail=str(exc))
+    if isinstance(exc, ValueError):
+        raise HTTPException(status_code=400, detail=str(exc))
+    raise _internal_error(exc)
+
+
+class IncidentCreateRequest(BaseModel):
+    title: str
+    description: str = ""
+    severity: str = "medium"
+    priority: str = "p3"
+    url: Optional[str] = None
+    campaign_id: Optional[str] = None
+    client_request_id: Optional[str] = None
+
+
+class TransitionRequest(BaseModel):
+    to_state: str
+    reason: str = ""
+
+
+class AssignRequest(BaseModel):
+    assignee: str
+
+
+class NoteRequest(BaseModel):
+    body: str
+    kind: str = "note"
+
+
+class NoteEditRequest(BaseModel):
+    body: str
+
+
+class EvidenceLinkRequest(BaseModel):
+    evidence_id: Optional[str] = None
+    scan_id: Optional[str] = None
+    kind: str = "intel_evidence"
+    note: str = ""
+
+
+class AdjudicateRequest(BaseModel):
+    verdict: str
+    rationale: str = ""
+
+
+@app.get("/api/soc/overview/")
+async def soc_overview(actor: dict = Depends(_soc_actor)):
+    from soc_module.service import overview
+    try:
+        return await overview(actor)
+    except Exception as e:
+        _soc_error(e)
+
+
+@app.post("/api/soc/incidents/")
+async def soc_incident_create(req: IncidentCreateRequest,
+                              actor: dict = Depends(_soc_actor)):
+    from soc_module.service import create_incident
+    try:
+        return await create_incident(
+            actor, req.title, req.description, req.severity, req.priority,
+            req.url, req.campaign_id, req.client_request_id)
+    except Exception as e:
+        _soc_error(e)
+
+
+@app.get("/api/soc/incidents/")
+async def soc_incidents(state: Optional[str] = None,
+                        assignee: Optional[str] = None,
+                        severity: Optional[str] = None,
+                        actor: dict = Depends(_soc_actor)):
+    from soc_module.service import list_incidents
+    try:
+        return await list_incidents(actor, state, assignee, severity)
+    except Exception as e:
+        _soc_error(e)
+
+
+@app.get("/api/soc/incidents/{incident_id}/")
+async def soc_incident_detail(incident_id: str,
+                              actor: dict = Depends(_soc_actor)):
+    from soc_module.service import get_incident
+    try:
+        return await get_incident(actor, incident_id)
+    except Exception as e:
+        _soc_error(e)
+
+
+@app.get("/api/soc/incidents/{incident_id}/audit/")
+async def soc_incident_audit(incident_id: str,
+                             actor: dict = Depends(_soc_actor)):
+    from soc_module.service import audit_trail
+    try:
+        return await audit_trail(actor, incident_id)
+    except Exception as e:
+        _soc_error(e)
+
+
+@app.post("/api/soc/incidents/{incident_id}/transition/")
+async def soc_incident_transition(incident_id: str, req: TransitionRequest,
+                                  actor: dict = Depends(_soc_actor)):
+    from soc_module.service import transition
+    try:
+        return await transition(actor, incident_id, req.to_state, req.reason)
+    except Exception as e:
+        _soc_error(e)
+
+
+@app.post("/api/soc/incidents/{incident_id}/assign/")
+async def soc_incident_assign(incident_id: str, req: AssignRequest,
+                              actor: dict = Depends(_soc_actor)):
+    from soc_module.service import assign
+    try:
+        return await assign(actor, incident_id, req.assignee)
+    except Exception as e:
+        _soc_error(e)
+
+
+@app.post("/api/soc/incidents/{incident_id}/notes/")
+async def soc_incident_note(incident_id: str, req: NoteRequest,
+                            actor: dict = Depends(_soc_actor)):
+    from soc_module.service import add_note
+    try:
+        return await add_note(actor, incident_id, req.body, req.kind)
+    except Exception as e:
+        _soc_error(e)
+
+
+@app.put("/api/soc/notes/{note_id}/")
+async def soc_note_edit(note_id: str, req: NoteEditRequest,
+                        actor: dict = Depends(_soc_actor)):
+    from soc_module.service import edit_note
+    try:
+        return await edit_note(actor, note_id, req.body)
+    except Exception as e:
+        _soc_error(e)
+
+
+@app.post("/api/soc/incidents/{incident_id}/evidence/")
+async def soc_incident_evidence(incident_id: str, req: EvidenceLinkRequest,
+                                actor: dict = Depends(_soc_actor)):
+    from soc_module.service import add_evidence
+    try:
+        return await add_evidence(actor, incident_id, req.evidence_id,
+                                  req.scan_id, req.kind, req.note)
+    except Exception as e:
+        _soc_error(e)
+
+
+@app.post("/api/soc/incidents/{incident_id}/adjudicate/")
+async def soc_incident_adjudicate(incident_id: str, req: AdjudicateRequest,
+                                  actor: dict = Depends(_soc_actor)):
+    from soc_module.service import adjudicate
+    try:
+        return await adjudicate(actor, incident_id, req.verdict, req.rationale)
+    except Exception as e:
+        _soc_error(e)
+
+
+@app.post("/api/soc/incidents/{incident_id}/report/")
+async def soc_incident_report(incident_id: str,
+                              actor: dict = Depends(_soc_actor)):
+    from soc_module.service import generate_report
+    try:
+        return await generate_report(actor, incident_id)
+    except Exception as e:
+        _soc_error(e)
+
+
+@app.get("/api/soc/reports/{report_id}/")
+async def soc_report_detail(report_id: str,
+                            actor: dict = Depends(_soc_actor)):
+    from soc_module.service import get_report
+    try:
+        return await get_report(actor, report_id)
+    except Exception as e:
+        _soc_error(e)
+
+
+# ─── M50 — SOC AI Copilot (grounded, read-only) ─────────────────────────────
+
+class CopilotAskRequest(BaseModel):
+    question: str
+
+
+class CopilotFeedbackRequest(BaseModel):
+    rating: str
+    comment: str = ""
+
+
+@app.post("/api/soc/incidents/{incident_id}/copilot/ask/")
+async def soc_copilot_ask(incident_id: str, req: CopilotAskRequest,
+                          actor: dict = Depends(_soc_actor)):
+    """Grounded copilot Q&A. Read-only — no containment capability."""
+    from soc_module import copilot
+    try:
+        return await copilot.ask(actor, incident_id, req.question)
+    except Exception as e:
+        _soc_error(e)
+
+
+@app.post("/api/soc/copilot/responses/{response_id}/feedback/")
+async def soc_copilot_feedback(response_id: str, req: CopilotFeedbackRequest,
+                               actor: dict = Depends(_soc_actor)):
+    from soc_module import copilot
+    try:
+        return await copilot.record_feedback(actor, response_id,
+                                             req.rating, req.comment)
+    except Exception as e:
+        _soc_error(e)
+
+
+@app.get("/api/soc/copilot/feedback/")
+async def soc_copilot_feedback_summary(incident_id: Optional[str] = None,
+                                       actor: dict = Depends(_soc_actor)):
+    from soc_module import copilot
+    try:
+        return await copilot.feedback_summary(actor, incident_id)
+    except Exception as e:
+        _soc_error(e)
+
+
+# ─── M51 — Threat hunting & advanced search ─────────────────────────────────
+
+class HuntSearchRequest(BaseModel):
+    spec: dict
+
+
+class HuntSaveRequest(BaseModel):
+    name: str
+    spec: dict
+
+
+class HuntPivotRequest(BaseModel):
+    entity_type: str
+    value: str
+
+
+@app.post("/api/hunt/search/")
+async def hunt_search(req: HuntSearchRequest,
+                      actor: dict = Depends(_soc_actor)):
+    """Execute a validated, tenant-scoped hunt spec."""
+    from hunt_module import engine
+    try:
+        return await engine.search(actor, req.spec)
+    except Exception as e:
+        _soc_error(e)
+
+
+@app.post("/api/hunt/searches/")
+async def hunt_save(req: HuntSaveRequest,
+                    actor: dict = Depends(_soc_actor)):
+    from hunt_module import engine
+    try:
+        return await engine.save_search(actor, req.name, req.spec)
+    except Exception as e:
+        _soc_error(e)
+
+
+@app.get("/api/hunt/searches/")
+async def hunt_list(actor: dict = Depends(_soc_actor)):
+    from hunt_module import engine
+    try:
+        return await engine.list_searches(actor)
+    except Exception as e:
+        _soc_error(e)
+
+
+@app.post("/api/hunt/searches/{search_id}/run/")
+async def hunt_run_saved(search_id: str,
+                         actor: dict = Depends(_soc_actor)):
+    from hunt_module import engine
+    try:
+        return await engine.run_saved(actor, search_id)
+    except Exception as e:
+        _soc_error(e)
+
+
+@app.delete("/api/hunt/searches/{search_id}/")
+async def hunt_archive(search_id: str,
+                       actor: dict = Depends(_soc_actor)):
+    from hunt_module import engine
+    try:
+        return await engine.archive_search(actor, search_id)
+    except Exception as e:
+        _soc_error(e)
+
+
+@app.post("/api/hunt/pivot/")
+async def hunt_pivot(req: HuntPivotRequest,
+                     actor: dict = Depends(_soc_actor)):
+    from hunt_module import engine
+    try:
+        return await engine.pivot(actor, req.entity_type, req.value)
+    except Exception as e:
+        _soc_error(e)
+
+
+# ─── M33 — Enterprise: orgs, RBAC, API keys, webhooks, SIEM, playbooks ───────
+
+def _ent_error(exc: Exception):
+    if isinstance(exc, LookupError):
+        raise HTTPException(status_code=404, detail=str(exc))
+    if isinstance(exc, PermissionError):
+        raise HTTPException(status_code=403, detail=str(exc))
+    if isinstance(exc, ValueError):
+        raise HTTPException(status_code=400, detail=str(exc))
+    raise _internal_error(exc)
+
+
+async def _ent_actor(analyst: str = Depends(require_analyst)) -> dict:
+    """Analyst principal + tenant context for enterprise endpoints."""
+    from enterprise_module.context import resolve_principal
+    try:
+        return await resolve_principal(analyst)
+    except Exception:
+        return {"username": analyst, "org_id": "default",
+                "org_role": "analyst", "soc_role": "analyst"}
+
+
+async def require_api_key(x_api_key: Optional[str] = Header(None, alias="X-Api-Key")):
+    """Authenticate an integration caller by API key → org-scoped context."""
+    from enterprise_module.api_keys import resolve_key
+    ctx = await resolve_key(x_api_key or "")
+    if not ctx:
+        raise HTTPException(status_code=401, detail="Valid API key required")
+    return ctx
+
+
+class OrgCreateRequest(BaseModel):
+    name: str
+
+
+class MemberRequest(BaseModel):
+    username: str
+    role: str = "analyst"
+
+
+class RoleRequest(BaseModel):
+    role: str
+
+
+class ApiKeyRequest(BaseModel):
+    name: str
+    scopes: list[str]
+    expires_days: Optional[int] = None
+
+
+class WebhookRequest(BaseModel):
+    url: str
+    events: list[str] = []
+    secret: Optional[str] = None
+
+
+class SiemConfigRequest(BaseModel):
+    provider: str
+    endpoint: str
+    token: str = ""
+
+
+class PlaybookRequest(BaseModel):
+    name: str
+    description: str = ""
+    steps: list[dict]
+
+
+class PlaybookRunRequest(BaseModel):
+    incident_id: str
+    params: dict = {}
+
+
+class PlaybookDecideRequest(BaseModel):
+    approve: bool
+    note: str = ""
+
+
+@app.get("/api/orgs/mine/")
+async def org_mine(ctx: dict = Depends(_ent_actor)):
+    from enterprise_module.context import get_org, list_members
+    org = await get_org(ctx["org_id"])
+    members = await list_members(ctx["org_id"])
+    return {"org": org, "role": ctx.get("org_role"),
+            "soc_role": ctx.get("soc_role"), "members": members["members"]}
+
+
+@app.post("/api/orgs/", dependencies=[Depends(require_admin)])
+async def org_create(req: OrgCreateRequest,
+                     analyst: str = Depends(require_analyst)):
+    from enterprise_module.context import create_org
+    from enterprise_module.audit import record as audit_record
+    try:
+        org = await create_org(req.name, analyst)
+        await audit_record(analyst, "org.created", org["org_id"],
+                           {"name": org["name"]})
+        return {"org": org}
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.post("/api/orgs/{org_id}/members/")
+async def org_add_member(org_id: str, req: MemberRequest,
+                         ctx: dict = Depends(_ent_actor)):
+    from enterprise_module.context import add_member
+    from enterprise_module.audit import record as audit_record
+    from enterprise_module.context import require_org_role
+    try:
+        require_org_role(ctx, ("org_admin",))
+        if ctx["org_id"] != org_id:
+            raise PermissionError("cannot manage members of another org")
+        res = await add_member(org_id, req.username, req.role, ctx["username"])
+        await audit_record(ctx["username"], "member.added",
+                           res["member"].get("member_id"),
+                           {"username": req.username, "role": req.role},
+                           org_id=org_id)
+        return res
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/orgs/{org_id}/members/")
+async def org_list_members(org_id: str, ctx: dict = Depends(_ent_actor)):
+    from enterprise_module.context import list_members
+    if ctx["org_id"] != org_id:
+        raise HTTPException(status_code=403, detail="cross-org access denied")
+    return await list_members(org_id)
+
+
+@app.post("/api/orgs/{org_id}/members/{username}/role/")
+async def org_member_role(org_id: str, username: str, req: RoleRequest,
+                          ctx: dict = Depends(_ent_actor)):
+    from enterprise_module.context import set_member_role
+    from enterprise_module.audit import record as audit_record
+    from enterprise_module.context import require_org_role
+    try:
+        require_org_role(ctx, ("org_admin",))
+        if ctx["org_id"] != org_id:
+            raise PermissionError("cannot manage members of another org")
+        res = await set_member_role(org_id, username, req.role, ctx["username"])
+        await audit_record(ctx["username"], "member.role_changed",
+                           res["member_id"], {"role": req.role}, org_id=org_id)
+        return res
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.delete("/api/orgs/{org_id}/members/{username}/")
+async def org_member_remove(org_id: str, username: str,
+                            ctx: dict = Depends(_ent_actor)):
+    from enterprise_module.context import remove_member
+    from enterprise_module.audit import record as audit_record
+    from enterprise_module.context import require_org_role
+    try:
+        require_org_role(ctx, ("org_admin",))
+        if ctx["org_id"] != org_id:
+            raise PermissionError("cannot manage members of another org")
+        res = await remove_member(org_id, username, ctx["username"])
+        await audit_record(ctx["username"], "member.removed",
+                           username, org_id=org_id)
+        return res
+    except Exception as e:
+        _ent_error(e)
+
+
+# ── API keys ─────────────────────────────────────────────────────────────────
+
+@app.post("/api/keys/")
+async def api_key_create(req: ApiKeyRequest, ctx: dict = Depends(_ent_actor)):
+    from enterprise_module.api_keys import create_key
+    from enterprise_module.context import require_org_role
+    try:
+        require_org_role(ctx, ("org_admin",))
+        return await create_key(ctx, req.name, req.scopes, req.expires_days)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/keys/")
+async def api_key_list(ctx: dict = Depends(_ent_actor)):
+    from enterprise_module.api_keys import list_keys
+    from enterprise_module.context import require_org_role
+    try:
+        require_org_role(ctx, ("org_admin",))
+        return await list_keys(ctx)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.post("/api/keys/{key_id}/revoke/")
+async def api_key_revoke(key_id: str, ctx: dict = Depends(_ent_actor)):
+    from enterprise_module.api_keys import revoke_key
+    from enterprise_module.context import require_org_role
+    try:
+        require_org_role(ctx, ("org_admin",))
+        return await revoke_key(ctx, key_id)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.post("/api/keys/{key_id}/rotate/")
+async def api_key_rotate(key_id: str, ctx: dict = Depends(_ent_actor)):
+    from enterprise_module.api_keys import rotate_key
+    from enterprise_module.context import require_org_role
+    try:
+        require_org_role(ctx, ("org_admin",))
+        return await rotate_key(ctx, key_id)
+    except Exception as e:
+        _ent_error(e)
+
+
+# ── Webhooks ─────────────────────────────────────────────────────────────────
+
+@app.post("/api/webhooks/")
+async def webhook_subscribe(req: WebhookRequest, ctx: dict = Depends(_ent_actor)):
+    from enterprise_module.webhooks import subscribe
+    from enterprise_module.context import require_org_role
+    from enterprise_module.audit import record as audit_record
+    try:
+        require_org_role(ctx, ("org_admin", "analyst"))
+        res = await subscribe(ctx, req.url, req.events, req.secret)
+        await audit_record(ctx["username"], "webhook.created",
+                           res["hook"]["hook_id"], {"url": req.url},
+                           org_id=ctx["org_id"])
+        return res
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/webhooks/")
+async def webhook_list(ctx: dict = Depends(_ent_actor)):
+    from enterprise_module.webhooks import list_hooks
+    return await list_hooks(ctx)
+
+
+@app.delete("/api/webhooks/{hook_id}/")
+async def webhook_delete(hook_id: str, ctx: dict = Depends(_ent_actor)):
+    from enterprise_module.webhooks import delete_hook
+    from enterprise_module.context import require_org_role
+    from enterprise_module.audit import record as audit_record
+    try:
+        require_org_role(ctx, ("org_admin",))
+        res = await delete_hook(ctx, hook_id)
+        await audit_record(ctx["username"], "webhook.disabled", hook_id,
+                           org_id=ctx["org_id"])
+        return res
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/webhooks/deliveries/")
+async def webhook_deliveries(ctx: dict = Depends(_ent_actor)):
+    from enterprise_module.webhooks import deliveries_for
+    return await deliveries_for(ctx["org_id"])
+
+
+# ── SIEM ─────────────────────────────────────────────────────────────────────
+
+@app.post("/api/siem/configure/")
+async def siem_configure(req: SiemConfigRequest, ctx: dict = Depends(_ent_actor)):
+    from enterprise_module.siem import configure
+    from enterprise_module.context import require_org_role
+    try:
+        require_org_role(ctx, ("org_admin",))
+        return await configure(ctx, req.provider, req.endpoint, req.token)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/siem/status/")
+async def siem_status(ctx: dict = Depends(_ent_actor)):
+    from enterprise_module.siem import status
+    return await status(ctx)
+
+
+@app.post("/api/siem/export/")
+async def siem_export(ctx: dict = Depends(_ent_actor)):
+    from enterprise_module.siem import export_admin_audit
+    from enterprise_module.context import require_org_role
+    try:
+        require_org_role(ctx, ("org_admin", "analyst"))
+        return await export_admin_audit(ctx)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/siem/exports/")
+async def siem_exports(ctx: dict = Depends(_ent_actor)):
+    from enterprise_module.siem import export_history
+    return await export_history(ctx)
+
+
+# ── Playbooks ────────────────────────────────────────────────────────────────
+
+@app.post("/api/playbooks/")
+async def playbook_create(req: PlaybookRequest, ctx: dict = Depends(_ent_actor)):
+    from enterprise_module.playbooks import create_playbook
+    from enterprise_module.context import require_org_role
+    try:
+        require_org_role(ctx, ("org_admin", "analyst"))
+        return await create_playbook(ctx, req.name, req.steps, req.description)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/playbooks/")
+async def playbook_list(ctx: dict = Depends(_ent_actor)):
+    from enterprise_module.playbooks import list_playbooks
+    return await list_playbooks(ctx)
+
+
+@app.post("/api/playbooks/{playbook_id}/status/")
+async def playbook_status(playbook_id: str, req: RoleRequest,
+                          ctx: dict = Depends(_ent_actor)):
+    from enterprise_module.playbooks import set_status
+    from enterprise_module.context import require_org_role
+    try:
+        require_org_role(ctx, ("org_admin",))
+        return await set_status(ctx, playbook_id, req.role)  # role=status
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.post("/api/playbooks/{playbook_id}/run/")
+async def playbook_run(playbook_id: str, req: PlaybookRunRequest,
+                       ctx: dict = Depends(_ent_actor)):
+    from enterprise_module.playbooks import run_playbook
+    from enterprise_module.context import require_org_role
+    try:
+        require_org_role(ctx, ("org_admin", "analyst"))
+        return await run_playbook(ctx, playbook_id, req.incident_id,
+                                  req.params)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.post("/api/playbooks/executions/{execution_id}/decide/")
+async def playbook_decide(execution_id: str, req: PlaybookDecideRequest,
+                          ctx: dict = Depends(_ent_actor)):
+    from enterprise_module.playbooks import decide_execution
+    try:
+        return await decide_execution(ctx, execution_id, req.approve,
+                                      req.note)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/playbooks/executions/")
+async def playbook_executions(incident_id: Optional[str] = None,
+                              ctx: dict = Depends(_ent_actor)):
+    from enterprise_module.playbooks import list_executions
+    return await list_executions(ctx, incident_id)
+
+
+# ── Monitoring ───────────────────────────────────────────────────────────────
+
+@app.post("/api/monitoring/run/", dependencies=[Depends(require_admin)])
+async def monitoring_run(org_id: Optional[str] = None):
+    from enterprise_module.monitoring import run_cycle
+    from enterprise_module.audit import record as audit_record
+    try:
+        report = await run_cycle(org_id or "")
+        await audit_record("admin", "monitoring.cycle", report["cycle_id"],
+                           {"org_id": org_id})
+        return report
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/monitoring/latest/")
+async def monitoring_latest(ctx: dict = Depends(_ent_actor)):
+    from enterprise_module.monitoring import latest
+    return await latest()
+
+
+@app.get("/api/audit/admin/")
+async def admin_audit(ctx: dict = Depends(_ent_actor), limit: int = 100):
+    """Admin audit history — org_admin sees own org; platform admin (key)
+    sees all via the admin endpoint below."""
+    from enterprise_module.audit import history
+    from enterprise_module.context import require_org_role
+    try:
+        require_org_role(ctx, ("org_admin",))
+        return await history(org_id=ctx["org_id"], limit=limit)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/audit/admin/all/", dependencies=[Depends(require_admin)])
+async def admin_audit_all(limit: int = 100):
+    from enterprise_module.audit import history
+    return await history(org_id=None, limit=limit)
+
+
+# ── Integration API (API-key auth, org-scoped) ───────────────────────────────
+
+@app.get("/api/integrations/incidents/")
+async def integration_incidents(ctx: dict = Depends(require_api_key),
+                                state: Optional[str] = None,
+                                limit: int = 100):
+    """Org-scoped incident read for integrations (API key + scope)."""
+    from enterprise_module.api_keys import has_scope
+    from soc_module.service import INCIDENTS as _I
+    from phase2_store import find_many
+    if not has_scope(ctx, "incidents:read"):
+        raise HTTPException(status_code=403, detail="missing scope incidents:read")
+    query: dict = {"org_id": ctx["org_id"]}
+    if state:
+        query["state"] = state
+    docs = await find_many(_I, query, limit=max(1, min(limit, 500)))
+    docs.sort(key=lambda d: d.get("updated_at") or 0, reverse=True)
+    return {"org_id": ctx["org_id"], "count": len(docs),
+            "incidents": [{k: v for k, v in d.items() if not k.startswith("_")}
+                          for d in docs]}
+
+
+@app.get("/api/integrations/siem/events/")
+async def integration_siem_events(ctx: dict = Depends(require_api_key),
+                                  limit: int = 100):
+    """Org-scoped admin-audit events for SIEM pollers."""
+    from enterprise_module.api_keys import has_scope
+    from enterprise_module.audit import AUDIT_COLLECTION
+    from phase2_store import find_many
+    if not has_scope(ctx, "events:export"):
+        raise HTTPException(status_code=403, detail="missing scope events:export")
+    docs = await find_many(AUDIT_COLLECTION, {"org_id": ctx["org_id"]},
+                           limit=max(1, min(limit, 500)))
+    docs.sort(key=lambda d: d.get("ts") or 0, reverse=True)
+    return {"org_id": ctx["org_id"], "count": len(docs), "events": docs}
+
+
+# ─── M53 — Real-time threat monitoring & alert correlation ──────────────────
+
+class RtSubscribeRequest(BaseModel):
+    types: list[str] = []
+    name: str = ""
+
+
+@app.get("/api/realtime/events/")
+async def rt_poll(since: Optional[float] = None,
+                  since_id: Optional[str] = None,
+                  types: Optional[str] = None,
+                  limit: int = 200,
+                  ctx: dict = Depends(_ent_actor)):
+    """Org-scoped replay of the durable event log (missed-event recovery)."""
+    from realtime_module import bus
+    try:
+        tlist = [t for t in (types or "").split(",") if t] or None
+        return await bus.poll_events(ctx, since, since_id, tlist, limit)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/realtime/stream/")
+async def rt_stream(request: Request,
+                    since: Optional[float] = None,
+                    since_id: Optional[str] = None,
+                    types: Optional[str] = None,
+                    sub_id: Optional[str] = None,
+                    ctx: dict = Depends(_ent_actor)):
+    """Server-Sent Events tail of the durable event log.
+
+    Reconnect recovery: pass the last received event's ``ts``/``event_id``
+    as ``since``/``since_id`` (or the SSE ``Last-Event-ID`` header).
+    """
+    from realtime_module import bus
+    from fastapi.responses import StreamingResponse
+    lid = request.headers.get("last-event-id")
+    if lid and since_id is None:
+        since_id = lid
+    tlist = [t for t in (types or "").split(",") if t] or None
+    return StreamingResponse(
+        bus.stream_events(ctx, tlist, since, since_id, sub_id),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache",
+                 "X-Accel-Buffering": "no",
+                 "Connection": "keep-alive"})
+
+
+@app.post("/api/realtime/subscriptions/")
+async def rt_subscribe(req: RtSubscribeRequest,
+                       ctx: dict = Depends(_ent_actor)):
+    from realtime_module import bus
+    try:
+        return await bus.subscribe(ctx, req.types, req.name)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/realtime/subscriptions/")
+async def rt_subscriptions(ctx: dict = Depends(_ent_actor)):
+    from realtime_module import bus
+    try:
+        return await bus.list_subscriptions(ctx)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.delete("/api/realtime/subscriptions/{sub_id}/")
+async def rt_unsubscribe(sub_id: str, ctx: dict = Depends(_ent_actor)):
+    from realtime_module import bus
+    try:
+        return await bus.unsubscribe(ctx, sub_id)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/realtime/deliveries/")
+async def rt_deliveries(sub_id: Optional[str] = None, limit: int = 100,
+                        ctx: dict = Depends(_ent_actor)):
+    from realtime_module import bus
+    try:
+        return await bus.delivery_status(ctx, sub_id, limit)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/realtime/metrics/")
+async def rt_metrics(ctx: dict = Depends(_ent_actor)):
+    from realtime_module import bus
+    try:
+        return await bus.metrics()
+    except Exception as e:
+        _ent_error(e)
+
+
+# ─── M54 — Phishing campaign early-warning ──────────────────────────────────
+
+class EwFeedbackRequest(BaseModel):
+    verdict: str
+    note: str = ""
+
+
+class EwScanRequest(BaseModel):
+    window_hours: int = 72
+
+
+@app.get("/api/earlywarn/dashboard/")
+async def ew_dashboard(ctx: dict = Depends(_ent_actor)):
+    from earlywarn_module import engine
+    try:
+        return await engine.dashboard(ctx)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/earlywarn/candidates/")
+async def ew_candidates(status: Optional[str] = None,
+                        min_score: float = 0.0, limit: int = 100,
+                        ctx: dict = Depends(_ent_actor)):
+    from earlywarn_module import engine
+    try:
+        return await engine.list_candidates(ctx, status, min_score, limit)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/earlywarn/candidates/{candidate_id}/")
+async def ew_candidate(candidate_id: str,
+                       ctx: dict = Depends(_ent_actor)):
+    from earlywarn_module import engine
+    try:
+        return await engine.get_candidate(candidate_id, ctx)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.post("/api/earlywarn/scan/")
+async def ew_scan(req: EwScanRequest, ctx: dict = Depends(_ent_actor)):
+    from earlywarn_module import engine
+    try:
+        return await engine.detect(req.window_hours, ctx)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.post("/api/earlywarn/candidates/{candidate_id}/feedback/")
+async def ew_feedback(candidate_id: str, req: EwFeedbackRequest,
+                      ctx: dict = Depends(_ent_actor)):
+    from earlywarn_module import engine
+    try:
+        return await engine.feedback(ctx, candidate_id, req.verdict,
+                                     req.note)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/earlywarn/evaluate/")
+async def ew_evaluate(max_days: int = 30,
+                      ctx: dict = Depends(_ent_actor)):
+    from earlywarn_module import engine
+    try:
+        return await engine.evaluate(max_days)
+    except Exception as e:
+        _ent_error(e)
+
+
+# ─── M55 — Global threat intelligence dashboard ──────────────────────────────
+
+@app.get("/api/dashboard/overview/")
+async def dashboard_overview(range: str = "7d",
+                             ctx: dict = Depends(_ent_actor)):
+    from dashboard_module import overview as dash
+    try:
+        return await dash.overview(ctx, range)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/dashboard/export/")
+async def dashboard_export(range: str = "7d",
+                           ctx: dict = Depends(_ent_actor)):
+    from dashboard_module import overview as dash
+    try:
+        return await dash.export_report(ctx, range)
+    except Exception as e:
+        _ent_error(e)
+
+
+# ─── M52 — Enterprise compliance & audit intelligence ────────────────────────
+
+class RetentionPolicyRequest(BaseModel):
+    collection: str
+    retain_days: int
+    enabled: bool = True
+
+
+class ComplianceExportRequest(BaseModel):
+    kind: str
+    incident_id: Optional[str] = None
+    state: Optional[str] = None
+    category: Optional[str] = None
+    days: Optional[int] = None
+    limit: int = 100
+
+
+def _comp_admin(ctx: dict):
+    from enterprise_module.context import require_org_role
+    require_org_role(ctx, ("org_admin",))
+
+
+@app.get("/api/compliance/posture/")
+async def compliance_posture(ctx: dict = Depends(_ent_actor)):
+    from compliance_module.posture import posture
+    try:
+        return await posture(ctx)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/compliance/activity/")
+async def compliance_activity(category: Optional[str] = None,
+                              actor: Optional[str] = None,
+                              days: int = 90, limit: int = 200,
+                              ctx: dict = Depends(_ent_actor)):
+    from compliance_module.history import admin_activity
+    try:
+        return await admin_activity(ctx, category, actor, days, limit)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/compliance/role-history/")
+async def compliance_role_history(limit: int = 200,
+                                  ctx: dict = Depends(_ent_actor)):
+    from compliance_module.history import role_history
+    try:
+        return await role_history(ctx, limit)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/compliance/key-lifecycle/")
+async def compliance_key_lifecycle(limit: int = 200,
+                                   ctx: dict = Depends(_ent_actor)):
+    from compliance_module.history import key_lifecycle
+    try:
+        return await key_lifecycle(ctx, limit)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/compliance/webhook-audit/")
+async def compliance_webhook_audit(limit: int = 200,
+                                   ctx: dict = Depends(_ent_actor)):
+    from compliance_module.history import webhook_audit
+    try:
+        return await webhook_audit(ctx, limit)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/compliance/retention/")
+async def compliance_retention_list(ctx: dict = Depends(_ent_actor)):
+    from compliance_module.retention import list_policies
+    try:
+        return await list_policies(ctx)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.post("/api/compliance/retention/")
+async def compliance_retention_create(req: RetentionPolicyRequest,
+                                      ctx: dict = Depends(_ent_actor)):
+    from compliance_module.retention import create_policy
+    try:
+        _comp_admin(ctx)
+        return await create_policy(ctx, req.collection, req.retain_days,
+                                   req.enabled)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.post("/api/compliance/retention/{policy_id}/apply/")
+async def compliance_retention_apply(policy_id: str,
+                                     ctx: dict = Depends(_ent_actor)):
+    from compliance_module.retention import apply as retention_apply
+    try:
+        _comp_admin(ctx)
+        return await retention_apply(ctx, policy_id)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.delete("/api/compliance/retention/{policy_id}/")
+async def compliance_retention_archive(policy_id: str,
+                                       ctx: dict = Depends(_ent_actor)):
+    from compliance_module.retention import archive_policy
+    try:
+        _comp_admin(ctx)
+        return await archive_policy(ctx, policy_id)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/compliance/retention/evaluate/")
+async def compliance_retention_evaluate(policy_id: Optional[str] = None,
+                                        ctx: dict = Depends(_ent_actor)):
+    from compliance_module.retention import evaluate
+    try:
+        return await evaluate(ctx, policy_id)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/compliance/controls/")
+async def compliance_controls(ctx: dict = Depends(_ent_actor)):
+    from compliance_module.controls import inventory
+    return inventory()
+
+
+@app.get("/api/compliance/exports/")
+async def compliance_exports_list(limit: int = 100,
+                                  ctx: dict = Depends(_ent_actor)):
+    from compliance_module.exports import list_exports
+    try:
+        return await list_exports(ctx, limit)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.post("/api/compliance/exports/")
+async def compliance_export_create(req: ComplianceExportRequest,
+                                   ctx: dict = Depends(_ent_actor)):
+    from compliance_module.exports import create_export
+    try:
+        return await create_export(
+            ctx, req.kind, incident_id=req.incident_id, state=req.state,
+            category=req.category, days=req.days, limit=req.limit)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/compliance/exports/{export_id}/")
+async def compliance_export_get(export_id: str,
+                                ctx: dict = Depends(_ent_actor)):
+    from compliance_module.exports import get_export
+    try:
+        return await get_export(ctx, export_id)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.post("/api/compliance/exports/{export_id}/verify/")
+async def compliance_export_verify(export_id: str,
+                                   ctx: dict = Depends(_ent_actor)):
+    from compliance_module.exports import verify_export
+    try:
+        return await verify_export(ctx, export_id)
+    except Exception as e:
+        _ent_error(e)
+
+
+# ─── M34 — Unified investigations ────────────────────────────────────────────
+
+_INVESTIGATION_KINDS = ("url", "text", "email", "document", "image", "qr")
+
+
+class InvestigationIncidentRequest(BaseModel):
+    title: str = ""
+    severity: str = "medium"
+    priority: str = "p3"
+
+
+@app.post("/api/investigations/")
+async def investigation_submit(
+    kind: Optional[str] = Form(None),
+    url: Optional[str] = Form(None),
+    text: Optional[str] = Form(None),
+    client: str = Form("unknown"),
+    client_request_id: Optional[str] = Form(None),
+    file: Optional[UploadFile] = File(None),
+    ctx: dict = Depends(_ent_actor),
+):
+    """Unified threat submission (M34).  Dispatches to the same modality
+    pipelines as the dedicated endpoints, then records a normalized
+    investigation with a stable ``inv-`` id.  Analyst-token gated —
+    submissions persist org-scoped records."""
+    from investigation_module import service as inv_svc
+    from io import BytesIO
+    from starlette.datastructures import UploadFile as _UF
+
+    has_file = file is not None and bool(file.filename)
+    resolved_kind = inv_svc.normalize_kind(kind, has_file=has_file,
+                                           filename=(file.filename if file else ""))
+    if resolved_kind not in _INVESTIGATION_KINDS:
+        raise HTTPException(status_code=400, detail="unknown investigation kind")
+
+    data = None
+    filename = ""
+    if has_file:
+        filename = file.filename or "upload.bin"
+        # Bound by the strictest applicable limit up front.
+        from document_module.limits import MAX_DOC_BYTES
+        from email_module.limits import MAX_BASE64_CHARS
+        cap = min(MAX_DOC_BYTES, MAX_BASE64_CHARS)
+        data = await file.read(cap + 1)
+        if len(data) > cap:
+            raise HTTPException(status_code=413, detail="File exceeds size limit.")
+
+    result: dict
+    target = ""
+    try:
+        if resolved_kind == "email":
+            uf = _UF(filename=filename, file=BytesIO(data))
+            result = await email_analyze(file=uf, do_dns=True)
+            target = result.get("subject") or filename
+        elif resolved_kind in ("document", "image", "qr"):
+            uf = _UF(filename=filename, file=BytesIO(data))
+            result = await document_analyze(file=uf, do_ocr=True)
+            target = filename
+        else:
+            # url / text → ensemble pipeline (same as /api/analyze-ensemble/)
+            if not url:
+                raise HTTPException(status_code=400,
+                                    detail="url is required for url/text submissions")
+            _validate_url_syntax(url)
+            if text and len(text) > MAX_TEXT_LENGTH:
+                raise HTTPException(status_code=400,
+                                    detail=f"Text exceeds {MAX_TEXT_LENGTH} character limit")
+            result = await analyze_ensemble(url=url, text=text, image=None)
+            target = url
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise _internal_error(e)
+
+    try:
+        rec = await inv_svc.record_investigation(
+            ctx, resolved_kind, result,
+            target=target, filename=filename, client=client,
+            client_request_id=client_request_id)
+    except Exception as e:
+        raise _internal_error(e)
+
+    inv = rec["investigation"]
+    return {"investigation": {**inv, "report": result},
+            "duplicate": rec["duplicate"]}
+
+
+@app.get("/api/investigations/")
+async def investigation_list(kind: Optional[str] = None, limit: int = 50,
+                             ctx: dict = Depends(_ent_actor)):
+    from investigation_module import service as inv_svc
+    return await inv_svc.list_investigations(ctx, kind=kind, limit=limit)
+
+
+@app.get("/api/investigations/{investigation_id}/")
+async def investigation_detail(investigation_id: str,
+                               ctx: dict = Depends(_ent_actor)):
+    from investigation_module import service as inv_svc
+    try:
+        return await inv_svc.get_investigation(ctx, investigation_id)
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@app.post("/api/investigations/{investigation_id}/incident/")
+async def investigation_link_incident(investigation_id: str,
+                                      req: InvestigationIncidentRequest,
+                                      ctx: dict = Depends(_ent_actor)):
+    """Create/link a SOC incident for an investigation (analyst)."""
+    from investigation_module import service as inv_svc
+    from soc_module import states as soc_states
+    try:
+        sev = soc_states.validate_severity(req.severity)
+        pri = soc_states.validate_priority(req.priority)
+        return await inv_svc.link_incident(ctx, investigation_id,
+                                           title=req.title, severity=sev,
+                                           priority=pri)
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except (ValueError, PermissionError) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise _internal_error(e)
+
+
+class EvidenceRequest(BaseModel):
+    scan_id: str
+    source: str = "manual"
+    engine: str = "analyst"
+    evidence_type: str = "note"
+    finding: str
+    risk_contribution: Optional[float] = None
+    confidence: Optional[str] = None
+    provenance: Optional[dict] = None
+
+
+@app.post("/api/intel/evidence/")
+async def intel_evidence_add(request: EvidenceRequest,
+                             analyst_user: str = Depends(require_analyst)):
+    """Append an immutable evidence record (sanitized, no credentials/HTML).
+
+    Requires a signed analyst token so the audit trail cannot be polluted by
+    anonymous callers; the authenticated username is recorded in provenance.
+    """
+    from intelligence_module.evidence import record_evidence
+    try:
+        if not request.scan_id or not request.finding:
+            raise HTTPException(status_code=400,
+                                detail="scan_id and finding are required")
+        return await record_evidence(
+            scan_id=request.scan_id, source=request.source,
+            engine=request.engine, evidence_type=request.evidence_type,
+            finding=request.finding,
+            risk_contribution=request.risk_contribution,
+            confidence=request.confidence, provenance=request.provenance,
+            analyst=analyst_user)
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise _internal_error(e)
+
+
+@app.get("/api/intel/evidence/")
+async def intel_evidence_list(scan_id: Optional[str] = None,
+                              engine: Optional[str] = None,
+                              limit: int = 200,
+                              _analyst: str = Depends(require_analyst)):
+    """Read-only evidence retrieval."""
+    from intelligence_module.evidence import get_evidence
+    try:
+        return await get_evidence(scan_id=scan_id, engine=engine, limit=limit)
+    except Exception as e:
+        raise _internal_error(e)
+
+
+class FeedbackRequest(BaseModel):
+    scan_id: str
+    verdict: str
+    analyst: str
+    note: Optional[str] = None
+
+
+@app.post("/api/intel/feedback/")
+async def intel_feedback_submit(request: FeedbackRequest,
+                                analyst_user: str = Depends(require_analyst)):
+    """Submit an analyst verdict (false_positive | confirmed_phishing | uncertain).
+
+    Requires a signed auth token; the recorded analyst is the authenticated
+    username, not the client-supplied field. One verdict per scan/analyst;
+    duplicates return the existing record. Feedback is an auditable dataset —
+    it never retrains models.
+    """
+    from intelligence_module.evidence import submit_feedback
+    try:
+        result = await submit_feedback(request.scan_id, request.verdict,
+                                       analyst_user, request.note)
+        if result.get("error"):
+            raise HTTPException(status_code=400, detail=result["error"])
+        return result
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise _internal_error(e)
+
+
+@app.get("/api/intel/feedback/")
+async def intel_feedback_history(scan_id: Optional[str] = None,
+                                 limit: int = 200,
+                                 _analyst: str = Depends(require_analyst)):
+    """Feedback history, optionally filtered by scan."""
+    from intelligence_module.evidence import feedback_history
+    try:
+        return await feedback_history(scan_id=scan_id, limit=limit)
+    except Exception as e:
+        raise _internal_error(e)
+
+
+class FeedbackReviewRequest(BaseModel):
+    action: str
+    reviewer: str
+
+
+@app.post("/api/intel/feedback/{feedback_id}/review/")
+async def intel_feedback_review(feedback_id: str,
+                                request: FeedbackReviewRequest,
+                                _admin: bool = Depends(require_admin)):
+    """Reviewer transition of review_status only — verdict is immutable."""
+    from intelligence_module.evidence import review_feedback
+    try:
+        result = await review_feedback(feedback_id, request.action,
+                                       request.reviewer)
+        if result.get("error"):
+            raise HTTPException(status_code=400, detail=result["error"])
+        return result
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise _internal_error(e)
+
+
+@app.get("/api/phase2/forensics/{report_id}")
+async def phase2_forensics_report(report_id: str):
+    """Retrieve a previously generated forensic report."""
+    from forensic_module.service import get_report
+    try:
+        report = await get_report(report_id)
+        if report is None:
+            raise HTTPException(status_code=404, detail="Forensic report not found")
+        return report
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise _internal_error(e)
+
+
+@app.post("/api/phase2/forensics/")
+async def phase2_forensics(request: Phase2Request):
+    """Generate and store a forensic report for a URL."""
+    _validate_url_syntax(request.url)
+    try:
+        result = await _phase2_full_analysis(request.url)
+        return {"report_id": result["forensics"]["report_id"],
+                "forensics": result["forensics"]}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise _internal_error(e)
+
+
+# ─── M17 — Unknown Threat Discovery & Brand Impersonation ────────────────────
+
+@app.post("/api/discovery/analyze/")
+async def discovery_analyze(request: DomainRequest):
+    """Unknown-threat discovery + brand impersonation for a single URL.
+
+    Reuses the Phase II scan context (domain intelligence, redirect chain,
+    Credential Guardian, TI details) and fuses weak signals into an
+    evidence-based verdict. No threat-feed hit is required — that is the
+    point of the module — but no single heuristic can produce
+    ``confirmed_phishing`` either.
+    """
+    _validate_url_syntax(request.url)
+    try:
+        from phase2_context import build_scan_context
+        ctx = await build_scan_context(request.url, include_html=True)
+        result = _discovery_from_context(ctx, request.url)
+        if result is None:
+            raise HTTPException(status_code=503, detail="Discovery engine unavailable.")
+        return {
+            "url": request.url,
+            "final_url": ctx.get("final_url") or request.url,
+            "discovery": result,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise _internal_error(e)

@@ -1,0 +1,10 @@
+{
+  "name": "phishguard-extension",
+  "private": true,
+  "version": "2.0.0",
+  "type": "module",
+  "description": "MV3 extension sources are ES modules; this file only marks module type for Node-based unit tests.",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  }
+}

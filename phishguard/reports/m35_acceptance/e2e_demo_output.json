@@ -1,0 +1,77 @@
+warning: The `fitz` API is deprecated and will be removed in future. Use `import pymupdf` instead.
+{
+  "A_email_to_incident": {
+    "email_subject": "URGENT - Wire transfer needed today (confidential)",
+    "email_risk": "suspicious",
+    "spf": null,
+    "investigation_id": "inv-358f0469b7e8",
+    "soc_incident_id": "inc-05b368e974bb",
+    "report_id": "rep-f1ea169bac9c",
+    "audit_events": 7,
+    "final_state": "closed"
+  },
+  "B_qr_to_campaign": {
+    "detected_format": "png",
+    "qr_status": "completed",
+    "qr_payloads": 1,
+    "urls_found": 0,
+    "investigation_id": "inv-7480b44e423e",
+    "risk": {
+      "score": 0.0,
+      "level": "clean",
+      "index": 0.0
+    },
+    "soc_incident_id": "inc-7cebf67037b0"
+  },
+  "C_document_to_evidence": {
+    "detected_format": "pdf",
+    "pages": 1,
+    "evidence_ids": [
+      {
+        "_id": "ev-6935fe78669e4800",
+        "scan_id": "doc-6f206f4d7855",
+        "timestamp": 1795953650.593529,
+        "source": "document_api",
+        "engine": "document_module",
+        "evidence_type": "document_assessment",
+        "finding": "{'risk_level': 'clean', 'risk_index': 0, 'confidence': 'low', 'detected_format': 'pdf', 'filename': 'invoice.pdf', 'status': 'completed', 'url_count': 1, 'factor_count': 0}",
+        "risk_contribution": null,
+        "confidence": "low",
+        "provenance": {
+          "origin": "document_intake",
+          "module_version": "1.0.0"
+        },
+        "immutable": true
+      }
+    ],
+    "investigation_id": "inv-a22d3cbd312f",
+    "soc_incident_id": "inc-510a41481be7"
+  },
+  "D_behaviour_to_alert": {
+    "first_observation": true,
+    "diff_changed": true,
+    "diff_severity": "critical",
+    "diff_changes": [
+      "content_changed",
+      "new_credential_form",
+      "new_submission_destinations"
+    ],
+    "history_depth": 2,
+    "note": "severity>=medium feeds the predictive 'behaviour_change' factor and SOC alerting path"
+  },
+  "E_cross_client_shared": {
+    "investigation_ids": {
+      "chrome-extension": "inv-14e5eec08597",
+      "android": "inv-832cea876db5",
+      "web": "inv-657004d0fb8b"
+    },
+    "distinct_ids": 3,
+    "org_list_count": 6,
+    "shared_target_visible_to_all": 3,
+    "clients": [
+      "android",
+      "chrome-extension",
+      "web"
+    ]
+  }
+}

@@ -1,12 +1,12 @@
-django>=5.0
-djangorestframework>=3.14
-django-cors-headers>=4.3
+# NOTE (M36): the Django stack (django, djangorestframework,
+# django-cors-headers, django-mongodb-backend) was removed — zero imports in
+# the codebase; it was dead weight carrying unpatched CVEs. Persistence uses
+# motor/pymongo directly via db.py.
 google-genai>=1.0.0
 python-dotenv>=1.0.0
 gunicorn>=21.0.0
 
-django-mongodb-backend
-pymongo[srv]>=4.0.0
+pymongo[srv]>=4.18.3   # M36: >=4.18.3 clears PYSEC-2026-4295/4296/4297, CVE-2026-106435
 motor>=3.3.0
 
 # ML Engine (Module 1)
@@ -25,7 +25,7 @@ datasets
 
 # Vision Engine (Module 3)
 torchvision
-pillow
+pillow>=13,<14        # M36: >=13 clears 42 advisories against 12.x
 
 # Domain Engine (Module 4)
 requests
@@ -41,3 +41,23 @@ langdetect>=1.0.9  # language detection for multilingual NLP routing
 # Credential Guardian Module (Phase II Module 1)
 beautifulsoup4>=4.12.0   # HTML parsing with security features
 lxml>=4.9.0              # Fast XML/HTML parser backend with XXE protection
+
+# M30 Document / Image / QR Intelligence Module
+pymupdf>=1.24,<2        # PDF text/forensics + page rasterisation for OCR
+python-docx>=1.1,<2     # DOCX static analysis (no macro execution)
+openpyxl>=3.1,<4        # XLSX read-only streaming analysis
+pyzbar>=0.1.9           # QR decode (requires zbar native lib; optional fallback)
+rapidocr>=3.0,<4        # Bundled ONNX OCR models — fully local, no network
+onnxruntime>=1.17,<2    # RapidOCR inference engine
+opencv-python-headless>=4.5                  # QR detection + image ops (no GUI)
+qrcode>=7.4,<9          # test-fixture QR generation only
+
+# M36 — transitive-dependency floors (cleared by pip-audit remediation)
+dnspython>=2.9.2        # infra/email/domain DNS collectors (was 2.8.0, 2 CVEs)
+aiohttp>=3.14.4         # transitive (datasets dev path); belt-and-braces floor
+certifi>=2026.10.18     # TLS CA bundle currency
+filelock>=4.2.9         # transitive (HF/datasets tooling)
+multidict>=6.9.1        # transitive (aiohttp/yarl)
+pyasn1>=0.6.5           # transitive (google-auth chain)
+setuptools>=84.1.0      # build tooling
+pip>=26.1.2             # installer self-remediation floor (not a runtime dep)

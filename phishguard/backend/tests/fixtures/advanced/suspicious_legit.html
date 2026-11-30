@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<!-- Suspicious-but-legitimate fixture: a bank-style page that uses
+     heavy analytics JS and a third-party chat widget but submits credentials
+     same-origin over HTTPS. Provenance: synthetic fixture. -->
+<html>
+<head><title>First Regional Bank — Online Banking</title></head>
+<body>
+  <h1>First Regional Bank</h1>
+  <form action="https://online.firstregional.example.com/session" method="post">
+    <input type="text" name="customer_id">
+    <input type="password" name="password">
+    <input type="password" name="password_confirm" style="display:none">
+    <button type="submit">Continue</button>
+  </form>
+  <script src="https://cdn.analytics.example.net/tag.js"></script>
+  <script>
+    // Legitimate analytics bootstrap (still matches some static patterns).
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+    localStorage.setItem('session_hint', '1');
+  </script>
+  <script>if (window.location.hash) { console.log('hash route'); }</script>
+</body>
+</html>

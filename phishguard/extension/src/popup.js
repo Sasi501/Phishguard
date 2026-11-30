@@ -1,6 +1,7 @@
 // PhishGuard popup displays backend results separately from any local pre-screen.
 
-import { API_BASE_URL, BACKEND_BASE_URL } from './config.js';
+import { resolveBackendConfig } from './config.js';
+import { getValidToken, setToken, clearToken, migrateLegacyToken } from './authStore.js';
 
 const STATE_CONFIG = {
   safe: {
@@ -101,7 +102,40 @@ function renderRedirectAnalysis(analysis) {
   box.style.display = "block";
 }
 
+const CAMPAIGN_LABELS = {
+  strong_candidate: "STRONG CANDIDATE",
+  possible: "POSSIBLE",
+  weak: "WEAK",
+};
+
+function renderCampaignMatch(match) {
+  const box = document.getElementById("campaign-box");
+  const summary = document.getElementById("campaign-summary");
+  const meta = document.getElementById("campaign-meta");
+  const reasons = document.getElementById("campaign-reasons");
+  reasons.replaceChildren();
+  if (!match || typeof match !== "object") {
+    box.style.display = "none";
+    return;
+  }
+  const label = CAMPAIGN_LABELS[match.classification] || String(match.classification || "possible").toUpperCase();
+  summary.textContent = `This site shows ${label.toLowerCase()} similarity to a previously observed phishing-related site${match.related_domain ? ` (${match.related_domain})` : ""}. This is a heuristic association, not confirmed attribution.`;
+  const parts = [];
+  if (Number.isFinite(match.score_percent)) parts.push(`${match.score_percent}% similarity`);
+  if (Number.isFinite(match.dimensions_matched)) parts.push(`${match.dimensions_matched} evidence dimension(s)`);
+  if (match.campaign_id) parts.push(`campaign ${match.campaign_id}`);
+  meta.textContent = parts.join(" · ");
+  (Array.isArray(match.reasons_for) ? match.reasons_for : []).slice(0, 3).forEach(text => {
+    const li = document.createElement("li");
+    li.textContent = `+ ${text}`;
+    reasons.appendChild(li);
+  });
+  box.style.display = "block";
+}
+
 function renderState(data) {
+  lastResultData = data || null;
+  updateReportButton();
   const state = data?.state || "loading";
   const config = STATE_CONFIG[state] || STATE_CONFIG.unavailable;
   const backendStatus = data?.backend_status || "connecting";
@@ -176,6 +210,7 @@ function renderState(data) {
   }
 
   renderEngineSignals(data);
+  renderCampaignMatch(data?.campaign_match);
   renderRedirectAnalysis(data?.redirect_analysis);
   renderLocalPreScreen(data?.local_pre_screen);
 
@@ -242,6 +277,8 @@ function renderLocalPreScreen(preScreen) {
 }
 
 // Auth Handlers
+// Token expiry/malformed checks live in authStore.js (M36).
+
 async function handleAuth(action) {
   const username = document.getElementById("auth-username").value.trim();
   const password = document.getElementById("auth-password").value.trim();
@@ -254,7 +291,8 @@ async function handleAuth(action) {
   
   errorDiv.textContent = "Loading...";
   try {
-    const res = await fetch(`${API_BASE_URL}/${action}/`, {
+    const cfg = await resolveBackendConfig();
+    const res = await fetch(`${cfg.apiBaseUrl}/${action}/`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ username, password })
@@ -265,8 +303,8 @@ async function handleAuth(action) {
       return;
     }
     
-    // Save token
-    await chrome.storage.local.set({ pg_token: data.token });
+    // Save token (session-scoped storage — M36)
+    await setToken(data.token);
     document.getElementById("auth-overlay").style.display = "none";
     // Trigger a rescan of current tab if needed or just re-init
     init();
@@ -278,7 +316,81 @@ async function handleAuth(action) {
 document.getElementById("auth-login-btn").addEventListener("click", () => handleAuth("login"));
 document.getElementById("auth-register-btn").addEventListener("click", () => handleAuth("register"));
 
+const logoutButton = document.getElementById("logout-button");
+logoutButton.addEventListener("click", async () => {
+  await clearToken();
+  logoutButton.style.display = "none";
+  document.getElementById("auth-overlay").style.display = "flex";
+  document.getElementById("auth-error").textContent = "";
+  document.getElementById("auth-username").value = "";
+  document.getElementById("auth-password").value = "";
+});
+
 let activeTabId = null;
+let lastResultData = null;
+
+// ─── M34 — User-triggered SOC reporting ─────────────────────────────────────
+// Explicit user action only: submits the currently displayed URL as a
+// unified investigation (kind=url) via /api/investigations/.  Requires an
+// analyst token — reporting is never anonymous.
+
+const reportButton = document.getElementById("report-button");
+const reportStatus = document.getElementById("report-status");
+
+function updateReportButton() {
+  const hasResult = lastResultData && lastResultData.url &&
+    ["safe", "suspicious", "phishing"].includes(lastResultData.state);
+  reportButton.style.display = hasResult ? "block" : "none";
+  if (!hasResult) reportStatus.style.display = "none";
+}
+
+reportButton.addEventListener("click", async () => {
+  const data = lastResultData;
+  if (!data?.url) return;
+  reportButton.disabled = true;
+  reportStatus.style.display = "block";
+  reportStatus.textContent = "Submitting investigation…";
+  try {
+    const token = await getValidToken();
+    if (!token) {
+      reportStatus.textContent = "Sign in with an analyst account to report.";
+      return;
+    }
+    const cfg = await resolveBackendConfig();
+    const form = new FormData();
+    form.append("kind", "url");
+    form.append("url", data.url);
+    form.append("client", "extension");
+    // M56 — idempotency key: backend dedupes (org_id, creator,
+    // client_request_id) so a retried submission can't double-record.
+    form.append("client_request_id",
+      (crypto.randomUUID ? crypto.randomUUID() :
+        `${Date.now()}-${Math.random().toString(16).slice(2)}`));
+    const res = await fetch(`${cfg.apiBaseUrl}/investigations/`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+      body: form,
+    });
+    const body = await res.json().catch(() => ({}));
+    if (res.status === 401) {
+      await clearToken();
+      reportStatus.textContent = "Session expired — sign in again.";
+      return;
+    }
+    if (!res.ok) {
+      reportStatus.textContent = body.detail || `Report failed (${res.status})`;
+      return;
+    }
+    const inv = body.investigation || {};
+    reportStatus.textContent = inv.soc_incident_id
+      ? `Investigation ${inv.investigation_id} → SOC incident ${inv.soc_incident_id}`
+      : `Investigation ${inv.investigation_id} recorded — link it to a SOC incident from the dashboard.`;
+  } catch (e) {
+    reportStatus.textContent = `Report failed: ${e.message}`;
+  } finally {
+    reportButton.disabled = false;
+  }
+});
 
 async function requestActiveTabScan(force = false) {
   renderState({
@@ -307,7 +419,7 @@ async function requestActiveTabScan(force = false) {
       state: "offline",
       backend_status: "offline",
       error: `Unable to contact the extension service worker: ${error.message}`,
-      server_url: BACKEND_BASE_URL,
+      server_url: (await resolveBackendConfig()).baseUrl,
     });
   }
 }
@@ -325,12 +437,10 @@ document.getElementById("retry-button").addEventListener("click", () => {
 // Recheck backend health and analyze the current tab whenever the popup opens.
 async function init() {
   try {
-    const stored = await chrome.storage.local.get(["pg_token"]);
-    if (!stored.pg_token) {
-      document.getElementById("auth-overlay").style.display = "flex";
-    } else {
-      document.getElementById("auth-overlay").style.display = "none";
-    }
+    await migrateLegacyToken(); // M36: move any legacy local token to session storage
+    const tokenValid = Boolean(await getValidToken());
+    logoutButton.style.display = tokenValid ? "inline-block" : "none";
+    document.getElementById("auth-overlay").style.display = tokenValid ? "none" : "flex";
     await requestActiveTabScan(false);
   } catch (err) {
     console.error("PhishGuard popup error:", err);

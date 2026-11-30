@@ -711,3 +711,104 @@ for form_analysis in analysis['analyzed_forms']:
 - ✅ **155+ total tests** for credential guardian module
 - ✅ All tests passing
 - ✅ Zero regression on Phase I tests
+
+---
+
+# Credential Submission Guardian — FINAL IMPLEMENTATION (v1.3.0)
+
+**Status: COMPLETE** — integrated, tested, and runtime-verified.
+
+## Final Architecture
+
+```
+URL → analyze_domain(include_html=True)          [domain_module]
+        ├─ redirect unwrapping + SSRF validation
+        ├─ domain intelligence (WHOIS/SSL/DNS/MX)
+        ├─ threat-intel feed check
+        └─ secure HTML capture (bounded, sanitized)
+    → CredentialRiskEngine.assess_page()          [credential_module]
+        ├─ html_parser.extract_forms()           (bs4+lxml, XXE/entity guards)
+        ├─ field_detector.analyze_form_fields()  (purpose + sensitivity)
+        ├─ url_analyzer.analyze_form_destination() (origin, suspicious, brand)
+        └─ grouped contextual risk scoring + OAuth/SSO awareness
+    → generate_ensemble_evidence()                [evidence-only]
+    → fusion_engine: xai.credential_guardian + engine_status.credential_guardian
+    → API response (HTML fields stripped, URLs sanitized, safe error codes)
+```
+
+## Ensemble Integration Contract
+
+- Guardian is an **evidence-only contributor**: it never enters the
+  meta-learner vector, never changes fusion weights, and never alters
+  `ensemble_score_percent` / `ensemble_risk_level`.
+- Meta-learner gating: runs when all *applicable* fusion engines measured
+  and ≥3 of 4 fusion engines produced scores (fixed 4-wide input vector;
+  non-applicable engines contribute 0.0 — documented approximation).
+- Engine callables resolve through `_engine_callable()` so tests may patch
+  either `fusion_engine.<name>` or the source-module attribute.
+- `domain_score` falls back to `score` for backward compatibility.
+
+## Evidence Structure (xai.credential_guardian)
+
+- `risk_factors[]` — `{title, description, severity, source: credential_guardian}`
+- `credential_features[]` — structural features only (field presence, never values)
+- `score_percent`, `confidence_percent` — heuristic, uncalibrated
+- `applicable` — False when no credential forms / HTML unavailable
+
+`engine_status.credential_guardian` mirrors `{status, reason, applicable}`;
+status ∈ `available | error | unavailable`.
+
+## Privacy Protections
+
+- Password/input `value` attributes are never collected (`None` always).
+- Raw HTML is captured transiently, analysed, then stripped from
+  `domain_result` and `redirect_analysis` before the response is built.
+- API responses pass through `url_sanitizer` and safe error-code extraction.
+- Guardian exceptions degrade to `engine_status.credential_guardian.status="error"`
+  without failing the ensemble scan.
+
+## API Surface
+
+- `POST /api/scan/` and `POST /api/analyze-ensemble/` — Guardian evidence
+  included automatically when HTML is captured (`GUARDIAN_READY=True`).
+- Guardian activates only when `include_html=True` is requested by the
+  ensemble layer; standalone `analyze_domain` calls are unaffected.
+
+## Limitations
+
+- Static HTML only — no JavaScript execution; JS-injected forms, dynamic
+  actions, and externally-styled hidden fields are out of scope.
+- Risk scores/confidence are heuristics, not calibrated probabilities.
+- Cross-origin submissions may be legitimate (OAuth/SSO); recognised
+  providers reduce risk but brand mismatches raise it.
+- HTML capture depends on the target serving fetchable HTML within limits
+  (5 MB, 100 forms, 500 inputs/form).
+
+## Test Results (this environment, Windows venv)
+
+- Guardian unit/integration: `test_credential_html_parser`,
+  `test_credential_field_detector`, `test_credential_url_analyzer`,
+  `test_credential_risk_engine` — all pass.
+- Ensemble integration: `test_guardian_ensemble_integration` (10),
+  `test_guardian_score_isolation`, `test_guardian_xai_integration` — all pass.
+- API-level: `test_guardian_api` — 14/14 pass (TestClient, real HTTP path).
+- Privacy/security: `test_html_capture*`, `test_url_sanitizer`,
+  `test_e2e_url_sanitization`, `test_api_response_security`,
+  `test_audit_*`, `test_main_redirect_response` — all pass.
+- Focused regression run: **394 passed**.
+- Full backend suite: **573 passed, 6 skipped** (includes Phase II module tests).
+
+## Runtime Verification (2026-11-27)
+
+- `GET /api/health/` → all engines ready, database ready.
+- `POST /api/scan/ url=https://example.com` → `safe`, Guardian ran:
+  `available / "No Forms Detected" / applicable=False`.
+- `POST /api/scan/ url=https://httpbin.org/forms/post` → `safe`, Guardian:
+  `available / "Analyzed 1 credential form(s)" / applicable=True`,
+  no risk factors (same-origin submission), no HTML leakage.
+- Suspicious cross-origin/OTP/hidden-field/data-URI scenarios verified via
+  `test_guardian_api.py` (14 API tests) — external live phishing fixtures
+  were not used.
+
+**Dependencies added to venv_win**: `beautifulsoup4`, `lxml`,
+`pytest-asyncio` (all already declared in `requirements.txt`).

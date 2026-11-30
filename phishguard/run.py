@@ -35,7 +35,7 @@ NPM_CMD = "npm.cmd" if sys.platform == "win32" else "npm"
 
 def main():
     print("=" * 60)
-    print("       🛡️  STARTING PHISHGUARD UNIFIED ENVIRONMENT 🛡️       ")
+    print("       STARTING PHISHGUARD UNIFIED ENVIRONMENT       ")
     print("=" * 60)
     print(f"[*] Python Interpreter : {PYTHON_EXE}")
     print(f"[*] Backend Directory  : {BACKEND_DIR}")
@@ -78,7 +78,7 @@ def main():
         processes.append(("Frontend", frontend_proc))
 
         print("\n" + "=" * 60)
-        print("  🚀 ALL SERVICES RUNNING:")
+        print("  ALL SERVICES RUNNING:")
         print("  - Frontend UI    : http://localhost:5173")
         print("  - Backend API    : http://127.0.0.1:8000")
         print("  - Swagger Docs   : http://127.0.0.1:8000/docs")
@@ -108,7 +108,7 @@ def main():
                         proc.terminate()
                 except Exception:
                     pass
-        print("[✓] All PhishGuard services stopped cleanly.")
+        print("[OK] All PhishGuard services stopped cleanly.")
 
 if __name__ == "__main__":
     main()

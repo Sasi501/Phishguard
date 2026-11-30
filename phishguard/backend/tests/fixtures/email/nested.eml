@@ -1,0 +1,29 @@
+From: nested@example.com
+To: user@example.org
+Subject: Deeply nested message
+Date: Wed, 03 Jan 2024 08:00:00 +0000
+Message-ID: <nested1@example.com>
+Authentication-Results: mx.example.org; spf=pass; dkim=pass; dmarc=pass
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="N1"
+
+--N1
+Content-Type: multipart/alternative; boundary="N2"
+
+--N2
+Content-Type: text/plain; charset="utf-8"
+
+Plain text part inside nested structure.
+
+--N2
+Content-Type: text/html; charset="utf-8"
+
+<html><body><p>HTML part <a href="https://example.com/inner">link</a></p></body></html>
+--N2--
+--N1
+Content-Type: application/octet-stream; name="blob.bin"
+Content-Disposition: attachment; filename="blob.bin"
+Content-Transfer-Encoding: base64
+
+AAECAwQ=
+--N1--

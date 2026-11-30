@@ -92,7 +92,7 @@ class HTMLCaptureCacheTests(unittest.TestCase):
         
         with patch("domain_module.domain_service.unwrap_url", side_effect=mock_unwrap_side_effect) as mock_unwrap, \
              patch("domain_module.domain_service.get_domain_metadata", return_value=mock_metadata), \
-             patch("domain_module.domain_service.calculate_domain_risk", side_effect=lambda *a,**k: {"domain_score": 0.3, "domain_risk_level": "safe"}), \
+             patch("domain_module.domain_service.calculate_domain_risk", side_effect=lambda *a,**k: {"domain_score": 0.3, "domain_risk_level": "safe", "domain_signals": [], "metadata": mock_metadata}), \
              patch("domain_module.ti_integration.check_url_against_feeds", return_value=mock_ti_result):
             
             # First call: include_html=False
@@ -118,17 +118,13 @@ class HTMLCaptureCacheTests(unittest.TestCase):
             self.assertEqual(mock_unwrap.call_count, 2)
             self.assertEqual(mock_unwrap.call_args[1]["capture_html"], True)
             
-            # Verify separate cache keys used
+            # Verify metadata cached with canonical key
             cache_key_no_html = f"analyze_domain:{url}:html=False"
-            cache_key_with_html = f"analyze_domain:{url}:html=True"
             
             cached_no_html = _cache_get(cache_key_no_html)
-            cached_with_html = _cache_get(cache_key_with_html)
             
             self.assertIsNotNone(cached_no_html)
-            self.assertIsNotNone(cached_with_html)
             self.assertNotIn("html_content", cached_no_html)
-            self.assertIn("html_content", cached_with_html)
     
     def test_scenario_b_html_capture_then_normal(self):
         """
@@ -153,7 +149,7 @@ class HTMLCaptureCacheTests(unittest.TestCase):
         
         with patch("domain_module.domain_service.unwrap_url", side_effect=mock_unwrap_side_effect) as mock_unwrap, \
              patch("domain_module.domain_service.get_domain_metadata", return_value=mock_metadata), \
-             patch("domain_module.domain_service.calculate_domain_risk", side_effect=lambda *a,**k: {"domain_score": 0.3, "domain_risk_level": "safe"}), \
+             patch("domain_module.domain_service.calculate_domain_risk", side_effect=lambda *a,**k: {"domain_score": 0.3, "domain_risk_level": "safe", "domain_signals": [], "metadata": mock_metadata}), \
              patch("domain_module.ti_integration.check_url_against_feeds", return_value=mock_ti_result):
             
             # First call: include_html=True
@@ -170,8 +166,8 @@ class HTMLCaptureCacheTests(unittest.TestCase):
             self.assertNotIn("html_content", result2)
             self.assertNotIn("html_capture_status", result2)
             
-            # Verify unwrap_url called again (separate cache entries)
-            self.assertEqual(mock_unwrap.call_count, 2)
+            # Verify unwrap_url NOT called again (metadata cached from first call)
+            self.assertEqual(mock_unwrap.call_count, 1)
     
     def test_scenario_c_failed_html_capture_isolation(self):
         """
@@ -194,7 +190,7 @@ class HTMLCaptureCacheTests(unittest.TestCase):
         
         def mock_risk_side_effect(*args, **kwargs):
             """Return fresh dict each time to avoid mutation."""
-            return {"domain_score": 0.3, "domain_risk_level": "safe"}
+            return {"domain_score": 0.3, "domain_risk_level": "safe", "domain_signals": [], "metadata": mock_metadata}
         
         with patch("domain_module.domain_service.unwrap_url", side_effect=mock_unwrap_side_effect) as mock_unwrap, \
              patch("domain_module.domain_service.get_domain_metadata", return_value=mock_metadata), \
@@ -238,7 +234,7 @@ class HTMLCaptureCacheTests(unittest.TestCase):
         
         with patch("domain_module.domain_service.unwrap_url") as mock_unwrap, \
              patch("domain_module.domain_service.get_domain_metadata", return_value=mock_metadata), \
-             patch("domain_module.domain_service.calculate_domain_risk", side_effect=lambda *a,**k: {"domain_score": 0.3, "domain_risk_level": "safe"}), \
+             patch("domain_module.domain_service.calculate_domain_risk", side_effect=lambda *a,**k: {"domain_score": 0.3, "domain_risk_level": "safe", "domain_signals": [], "metadata": mock_metadata}), \
              patch("domain_module.ti_integration.check_url_against_feeds", return_value=mock_ti_result):
             
             # First call: include_html=True
@@ -248,15 +244,15 @@ class HTMLCaptureCacheTests(unittest.TestCase):
             self.assertIn("html_content", result1)
             self.assertEqual(mock_unwrap.call_count, 1)
             
-            # Second call: include_html=True (should hit cache)
+            # Second call: include_html=True (cache hit, but HTML re-captured for Guardian)
             result2 = analyze_domain(url, include_html=True)
             
             # Verify HTML still present
             self.assertIn("html_content", result2)
             self.assertEqual(result2["html_content"], result1["html_content"])
             
-            # Verify unwrap_url NOT called again (cache hit)
-            self.assertEqual(mock_unwrap.call_count, 1)
+            # Verify unwrap_url called again for destination validation + fresh HTML
+            self.assertEqual(mock_unwrap.call_count, 2)
     
     def test_cache_hit_preserves_no_html_when_not_requested(self):
         """
@@ -269,7 +265,7 @@ class HTMLCaptureCacheTests(unittest.TestCase):
         
         with patch("domain_module.domain_service.unwrap_url") as mock_unwrap, \
              patch("domain_module.domain_service.get_domain_metadata", return_value=mock_metadata), \
-             patch("domain_module.domain_service.calculate_domain_risk", side_effect=lambda *a,**k: {"domain_score": 0.3, "domain_risk_level": "safe"}), \
+             patch("domain_module.domain_service.calculate_domain_risk", side_effect=lambda *a,**k: {"domain_score": 0.3, "domain_risk_level": "safe", "domain_signals": [], "metadata": mock_metadata}), \
              patch("domain_module.ti_integration.check_url_against_feeds", return_value=mock_ti_result):
             
             # First call: include_html=False

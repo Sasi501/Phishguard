@@ -1,0 +1,120 @@
+{
+  "description": "M28 advanced-detection benchmark fixtures. All HTML is synthetic and hand-authored for testing; no real phishing pages, credentials, or targets are used. Labels reflect intended detector behaviour, not ground-truth threat verdicts.",
+  "fixtures": [
+    {
+      "file": "benign_login.html",
+      "url": "https://online.example-bank.example.com/login",
+      "label": "benign",
+      "redirect_analysis": {
+        "original_url": "https://online.example-bank.example.com/login",
+        "final_url": "https://online.example-bank.example.com/login",
+        "redirect_chain": [{"url": "https://online.example-bank.example.com/login", "status_code": 200}],
+        "num_redirects": 0, "loop_detected": false, "suspicious_redirects": false,
+        "has_meta_refresh": false, "resolution_state": "resolved",
+        "errors": [], "blocked_reason": null
+      },
+      "guardian": {"analysis_status": "completed", "overall_risk_score": 0.1, "credential_forms": 1, "form_assessments": []},
+      "provenance": "synthetic",
+      "notes": "Legitimate same-origin login form."
+    },
+    {
+      "file": "benign_news.html",
+      "url": "https://news.example-herald.example.com/article/123",
+      "label": "benign",
+      "redirect_analysis": {
+        "original_url": "https://news.example-herald.example.com/article/123",
+        "final_url": "https://news.example-herald.example.com/article/123",
+        "redirect_chain": [{"url": "https://news.example-herald.example.com/article/123", "status_code": 200}],
+        "num_redirects": 0, "loop_detected": false, "suspicious_redirects": false,
+        "has_meta_refresh": false, "resolution_state": "resolved",
+        "errors": [], "blocked_reason": null
+      },
+      "guardian": {"analysis_status": "completed", "overall_risk_score": 0.0, "credential_forms": 0, "form_assessments": []},
+      "provenance": "synthetic",
+      "notes": "News article mentioning brands (Amazon, Google) in body text — brand false-positive guard test."
+    },
+    {
+      "file": "phishing_clone.html",
+      "url": "https://paypa1-secure.xyz/login",
+      "label": "phishing",
+      "redirect_analysis": {
+        "original_url": "https://paypa1-secure.xyz/",
+        "final_url": "http://paypa1-secure.xyz/login",
+        "redirect_chain": [
+          {"url": "https://paypa1-secure.xyz/", "status_code": 302},
+          {"url": "http://paypa1-secure.xyz/login", "status_code": 200}
+        ],
+        "num_redirects": 1, "loop_detected": false, "suspicious_redirects": false,
+        "has_meta_refresh": false, "resolution_state": "resolved",
+        "errors": [], "blocked_reason": null
+      },
+      "guardian": {"analysis_status": "completed", "overall_risk_score": 0.8, "credential_forms": 1, "form_assessments": []},
+      "provenance": "synthetic",
+      "notes": "Synthetic phishing clone: foreign form action, brand title, exfil JS, iframe, base hijack."
+    },
+    {
+      "file": "suspicious_legit.html",
+      "url": "https://online.firstregional.example.com/",
+      "label": "suspicious",
+      "redirect_analysis": {
+        "original_url": "https://online.firstregional.example.com/",
+        "final_url": "https://online.firstregional.example.com/",
+        "redirect_chain": [{"url": "https://online.firstregional.example.com/", "status_code": 200}],
+        "num_redirects": 0, "loop_detected": false, "suspicious_redirects": false,
+        "has_meta_refresh": false, "resolution_state": "resolved",
+        "errors": [], "blocked_reason": null
+      },
+      "guardian": {"analysis_status": "completed", "overall_risk_score": 0.3, "credential_forms": 1, "form_assessments": []},
+      "provenance": "synthetic",
+      "notes": "Suspicious-but-legitimate: hidden second password field, analytics JS, external script host."
+    },
+    {
+      "file": "obfuscated_js.html",
+      "url": "https://account-verify.chase-support.xyz/update",
+      "label": "phishing",
+      "redirect_analysis": {
+        "original_url": "https://account-verify.chase-support.xyz/update",
+        "final_url": "https://account-verify.chase-support.xyz/update",
+        "redirect_chain": [{"url": "https://account-verify.chase-support.xyz/update", "status_code": 200}],
+        "num_redirects": 0, "loop_detected": false, "suspicious_redirects": false,
+        "has_meta_refresh": false, "resolution_state": "resolved",
+        "errors": [], "blocked_reason": null
+      },
+      "guardian": {"analysis_status": "completed", "overall_risk_score": 0.6, "credential_forms": 1, "form_assessments": []},
+      "provenance": "synthetic",
+      "notes": "Obfuscated JS stealer patterns: eval, fromCharCode, keylogging, sendBeacon."
+    },
+    {
+      "file": "malformed.html",
+      "url": "https://broken.example.com/page",
+      "label": "benign",
+      "redirect_analysis": {
+        "original_url": "https://broken.example.com/page",
+        "final_url": "https://broken.example.com/page",
+        "redirect_chain": [{"url": "https://broken.example.com/page", "status_code": 200}],
+        "num_redirects": 0, "loop_detected": false, "suspicious_redirects": false,
+        "has_meta_refresh": false, "resolution_state": "resolved",
+        "errors": [], "blocked_reason": null
+      },
+      "guardian": {"analysis_status": "completed", "overall_risk_score": 0.0, "credential_forms": 1, "form_assessments": []},
+      "provenance": "synthetic",
+      "notes": "Malformed HTML — parser resilience test."
+    },
+    {
+      "file": "minimal.html",
+      "url": "https://minimal.example.com/",
+      "label": "benign",
+      "redirect_analysis": {
+        "original_url": "https://minimal.example.com/",
+        "final_url": "https://minimal.example.com/",
+        "redirect_chain": [{"url": "https://minimal.example.com/", "status_code": 200}],
+        "num_redirects": 0, "loop_detected": false, "suspicious_redirects": false,
+        "has_meta_refresh": false, "resolution_state": "resolved",
+        "errors": [], "blocked_reason": null
+      },
+      "guardian": {"analysis_status": "completed", "overall_risk_score": 0.0, "credential_forms": 0, "form_assessments": []},
+      "provenance": "synthetic",
+      "notes": "Minimal page — missing-evidence baseline."
+    }
+  ]
+}

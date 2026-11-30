@@ -7,14 +7,8 @@ from urllib.parse import urljoin, urlparse
 
 import requests
 
+from netsec.pinning import UnsafeDestinationError, _is_unsafe_ip_strict, pinned_requests_session
 
-_BLOCKED_IPV4_NETWORKS = (
-    ipaddress.ip_network("127.0.0.0/8"),
-    ipaddress.ip_network("10.0.0.0/8"),
-    ipaddress.ip_network("172.16.0.0/12"),
-    ipaddress.ip_network("192.168.0.0/16"),
-    ipaddress.ip_network("169.254.0.0/16"),
-)
 
 _METADATA_IP = ipaddress.ip_address("169.254.169.254")
 _DEFAULT_TOTAL_TIMEOUT = float(os.environ.get("REDIRECT_RESOLUTION_TIMEOUT_SECONDS", "30"))
@@ -23,13 +17,9 @@ _MAX_HTML_BYTES = 5 * 1024 * 1024  # 5 MB - matches credential_module/html_parse
 
 
 def _is_unsafe_ip(ip: ipaddress._BaseAddress) -> bool:
-    if isinstance(ip, ipaddress.IPv4Address):
-        if ip == _METADATA_IP:
-            return True
-        return any(ip in network for network in _BLOCKED_IPV4_NETWORKS) or ip.is_loopback or ip.is_private or ip.is_link_local
-    if isinstance(ip, ipaddress.IPv6Address):
-        return ip.is_loopback or ip.is_link_local or ip.is_private
-    return False
+    # M37: delegate to the strict classifier (rejects multicast, reserved,
+    # NAT64-embedded IPv4 and anything non-globally-routable).
+    return _is_unsafe_ip_strict(ip)
 
 
 def validate_url_for_fetch(url: str) -> str:
@@ -267,7 +257,9 @@ def unwrap_url(
     loop_detected = False
     resolution_state = "failed"
     html_capture_result = None  # Track HTML capture result
-    session = requests.Session()
+    # M37: pinned session — DNS is resolved+validated at connect time and the
+    # socket dials a validated literal IP, closing the rebinding TOCTOU.
+    session = pinned_requests_session()
     session.headers.update({"User-Agent": "PhishGuard/1.0 (+https://phishguard.local)"})
 
     current = url
@@ -312,6 +304,14 @@ def unwrap_url(
                 errors.append(f"request_timeout:{exc}")
                 path.append({"url": current, "status_code": None, "note": "request_timeout"})
                 resolution_state = "failed"
+                break
+            except UnsafeDestinationError as exc:
+                # DNS flipped to a disallowed address between validation and
+                # connect — fail closed as a blocked destination.
+                errors.append(f"unsafe_destination:{exc}")
+                path.append({"url": current, "status_code": None, "note": "unsafe_url"})
+                blocked_reason = str(exc)
+                resolution_state = "blocked"
                 break
             except Exception as exc:
                 errors.append(f"request_error:{exc}")

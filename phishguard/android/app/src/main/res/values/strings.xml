@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PhishGuard Aegis</string>
+    <string name="channel_alerts_name">Phishing alerts</string>
+    <string name="channel_alerts_desc">Warnings when a scanned site is flagged as phishing or suspicious.</string>
+</resources>

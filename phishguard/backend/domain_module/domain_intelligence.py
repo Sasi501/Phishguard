@@ -85,15 +85,26 @@ def get_domain_metadata(url: str) -> dict:
     except Exception as exc:
         metadata["error"] = f"WHOIS failed: {exc}"
 
-    # 2. SSL — use the full hostname, longer timeout for slow servers
+    # 2. SSL — use the full hostname, longer timeout for slow servers.
+    # M37: resolve+validate every answer, then dial a validated literal IP so
+    # DNS cannot rebind between check and connect. SNI/cert still use hostname.
     try:
+        from netsec.pinning import _resolve_host
         context = ssl.create_default_context()
-        with socket.create_connection((hostname, 443), timeout=5) as sock:
-            with context.wrap_socket(sock, server_hostname=hostname) as ssock:
-                cert = ssock.getpeercert()
-                metadata["ssl_valid"] = True
-                issuer = dict(x[0] for x in cert["issuer"])
-                metadata["ssl_issuer"] = issuer.get("organizationName", "Unknown")
+        last_exc: Exception | None = None
+        for ip in _resolve_host(hostname, 443):
+            try:
+                with socket.create_connection((str(ip), 443), timeout=5) as sock:
+                    with context.wrap_socket(sock, server_hostname=hostname) as ssock:
+                        cert = ssock.getpeercert()
+                        metadata["ssl_valid"] = True
+                        issuer = dict(x[0] for x in cert["issuer"])
+                        metadata["ssl_issuer"] = issuer.get("organizationName", "Unknown")
+                break
+            except Exception as exc:
+                last_exc = exc
+        if metadata["ssl_valid"] is False and last_exc is not None:
+            raise last_exc
     except Exception as exc:
         # SSL failure is NOT automatically a risk signal for well-known domains.
         # Only flag no-SSL if combined with other risk signals.
@@ -178,13 +189,22 @@ def calculate_domain_risk(metadata: dict, ti_result: dict | None = None) -> dict
     score = min(score, 1.0)
 
     # TI signals — only applied when caller supplies a pre-fetched result.
-    # The caller must pass the result of check_url_against_feeds(final_url),
-    # not a URL constructed here from metadata['domain'].
+    # Distinguish exact URL matches (high confidence) from domain-only matches
+    # (stale feeds frequently index major domains like google.com due to old open redirects).
     if ti_result is not None:
         metadata["ti_summary"] = ti_result
         if ti_result.get("ti_hits", 0) > 0:
-            signals.append("threat_intel_match")
-            score = min(score + 0.5, 1.0)
+            is_exact = bool(ti_result.get("is_exact_url_match", False))
+            if is_exact:
+                signals.append("threat_intel_match:exact_url")
+                score = min(score + 0.8, 1.0)
+            elif age is not None and age > 730:
+                # Established domain (> 2 years old) with only a domain-level feed hit:
+                # almost certainly a benign domain whose open redirect or service was abused.
+                signals.append("threat_intel_domain_match_suppressed_established")
+            else:
+                signals.append("threat_intel_match:domain_only")
+                score = min(score + 0.4, 1.0)
 
     if score >= 0.7:
         risk_level = "phishing"

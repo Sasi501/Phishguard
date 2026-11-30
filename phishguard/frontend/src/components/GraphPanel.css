@@ -1,0 +1,145 @@
+.graph-panel {
+  margin: 1.5rem auto;
+  max-width: 960px;
+  padding: 1.5rem;
+}
+
+.graph-panel__header h2 {
+  margin: 0.25rem 0;
+  font-size: 1.4rem;
+}
+
+.graph-panel__header p {
+  margin: 0.25rem 0 0;
+  opacity: 0.8;
+  font-size: 0.9rem;
+}
+
+.graph-panel__eyebrow {
+  font-size: 0.7rem;
+  letter-spacing: 0.12em;
+  opacity: 0.6;
+  margin: 0;
+}
+
+.graph-panel__controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 1rem 0;
+}
+
+.graph-panel__controls input {
+  flex: 1 1 220px;
+  padding: 0.55rem 0.75rem;
+  border-radius: 8px;
+  border: 1px solid rgba(128, 128, 128, 0.35);
+  background: rgba(255, 255, 255, 0.06);
+  color: inherit;
+}
+
+.graph-panel__controls button {
+  padding: 0.55rem 1rem;
+  border-radius: 8px;
+  border: none;
+  background: #3b82f6;
+  color: #fff;
+  cursor: pointer;
+}
+
+.graph-panel__controls button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.graph-panel__summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin-bottom: 0.75rem;
+}
+
+.graph-panel__counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 0.75rem;
+}
+
+.graph-panel__relgroup {
+  margin: 0.9rem 0;
+}
+
+.graph-panel__reltitle {
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  opacity: 0.75;
+  margin: 0 0 0.35rem;
+}
+
+.graph-panel__relgroup ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.graph-panel__relgroup li {
+  padding: 0.3rem 0;
+  border-bottom: 1px solid rgba(128, 128, 128, 0.15);
+  font-size: 0.85rem;
+}
+
+.graph-panel__arrow {
+  opacity: 0.5;
+  margin: 0 0.25rem;
+}
+
+.graph-badge {
+  display: inline-block;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  margin-left: 0.4rem;
+  vertical-align: middle;
+}
+
+.graph-badge--observed {
+  background: rgba(34, 197, 94, 0.18);
+  color: #4ade80;
+}
+
+.graph-badge--heuristic {
+  background: rgba(234, 179, 8, 0.18);
+  color: #facc15;
+}
+
+.graph-badge--weak {
+  background: rgba(148, 163, 184, 0.2);
+  color: #94a3b8;
+}
+
+.graph-badge--count {
+  background: rgba(59, 130, 246, 0.15);
+  color: #93c5fd;
+  margin-left: 0;
+  margin-right: 0.4rem;
+}
+
+.graph-panel__muted {
+  opacity: 0.65;
+  font-size: 0.82rem;
+}
+
+.graph-panel__caveat {
+  margin-top: 1rem;
+  padding: 0.6rem 0.8rem;
+  border-left: 3px solid #f59e0b;
+  background: rgba(245, 158, 11, 0.08);
+  font-size: 0.82rem;
+}
+
+.graph-panel__empty {
+  padding: 1rem;
+  opacity: 0.75;
+}

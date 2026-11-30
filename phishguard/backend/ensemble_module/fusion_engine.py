@@ -4,30 +4,71 @@ import joblib
 import numpy as np
 from google import genai
 
-# Import all modules
+# Import all modules. Engine entry points are resolved through
+# _engine_callable() at call time so that tests (and operators) may patch
+# either the fusion_engine-level name or the source-module attribute.
+_ENGINE_ORIGINALS = {}
+
+
+def _engine_callable(local_name: str, module):
+    """Resolve an engine callable, honouring patches on either namespace.
+
+    A source-module patch (e.g. ``ml.ml_service.predict_url``) is used only
+    while the fusion_engine-level name still holds the originally imported
+    object; an explicit ``fusion_engine.<name>`` patch always wins.
+    """
+    local = globals().get(local_name)
+    original = _ENGINE_ORIGINALS.get(local_name)
+    module_fn = getattr(module, local_name, None) if module is not None else None
+    if local is original and module_fn is not None and module_fn is not original:
+        return module_fn
+    if callable(local):
+        return local
+    return module_fn if callable(module_fn) else None
+
+
 try:
+    import ml.ml_service as _ml_service
     from ml.ml_service import predict_url, is_ml_available
+    _ENGINE_ORIGINALS['predict_url'] = predict_url
     ML_READY = is_ml_available()
 except ImportError:
+    _ml_service = None
     ML_READY = False
 
 try:
+    import nlp.nlp_service as _nlp_service
     from nlp.nlp_service import analyze_text_with_nlp, is_nlp_available
+    _ENGINE_ORIGINALS['analyze_text_with_nlp'] = analyze_text_with_nlp
     NLP_READY = is_nlp_available()
 except ImportError:
+    _nlp_service = None
     NLP_READY = False
 
 try:
+    import vision_module.vision_service as _vision_service
     from vision_module.vision_service import analyze_image_with_vision, is_vision_available
+    _ENGINE_ORIGINALS['analyze_image_with_vision'] = analyze_image_with_vision
     VISION_READY = is_vision_available()
 except ImportError:
+    _vision_service = None
     VISION_READY = False
 
 try:
+    import domain_module.domain_service as _domain_service
     from domain_module.domain_service import analyze_domain
+    _ENGINE_ORIGINALS['analyze_domain'] = analyze_domain
     DOMAIN_READY = True
 except ImportError:
+    _domain_service = None
     DOMAIN_READY = False
+
+# Credential Guardian (Phase II Module 1) - evidence-only contributor
+try:
+    from credential_module.risk_engine import CredentialRiskEngine
+    GUARDIAN_READY = True
+except ImportError:
+    GUARDIAN_READY = False
 
 ENSEMBLE_DIR = os.path.dirname(os.path.abspath(__file__))
 META_LEARNER_PATH = os.path.join(ENSEMBLE_DIR, "models", "meta_learner.pkl")
@@ -102,8 +143,12 @@ def generate_xai_summary(reasons: list, shap_nlp: list, shap_url: list, gradcam_
 
         def _call_gemini(key_to_use):
             client = genai.Client(api_key=key_to_use)
+            # Model name is configurable via GEMINI_MODEL env var.
+            # Default: gemini-1.5-flash (fast and cost-effective).
+            # Other options: gemini-1.5-pro, gemini-2.0-flash, gemini-2.5-pro-preview-05-06
+            _gemini_model = os.environ.get("GEMINI_MODEL", "gemini-1.5-flash")
             response = client.models.generate_content(
-                model='gemini-3.1-pro-preview',
+                model=_gemini_model,
                 contents=prompt,
             )
             return response.text
@@ -338,6 +383,7 @@ def _build_xai_structured(
     threat_result: dict | None,
     redirect_analysis: dict | None = None,
     engine_status: dict | None = None,
+    guardian_evidence: dict | None = None,
 ) -> dict:
     risk_factors = []
     safety_factors = []
@@ -587,6 +633,19 @@ def _build_xai_structured(
     elif unavailable_engines:
         summary += f' Some applicable evidence was unavailable ({", ".join(unavailable_engines)}).'
     domain_xai, threat_xai = _build_domain_xai_evidence(domain_result, threat_result)
+    
+    # Extract Guardian evidence if available (Phase II Module 1)
+    guardian_xai = None
+    if guardian_evidence:
+        guardian_xai = {
+            'risk_factors': guardian_evidence.get('risk_factors', []),
+            'credential_features': guardian_evidence.get('credential_features', {}),
+            'risk_level': guardian_evidence.get('risk_level'),
+            'score_percent': guardian_evidence.get('score_percent'),
+            'confidence_percent': guardian_evidence.get('confidence_percent'),
+            'applicable': guardian_evidence.get('engine_status', {}).get('applicable', False)
+        }
+    
     xai = {
         'summary': summary,
         'risk_factors': risk_factors,
@@ -599,6 +658,7 @@ def _build_xai_structured(
         'redirect_evidence': redirect_evidence,
         'domain_intelligence': domain_xai,
         'threat_intelligence': threat_xai,
+        'credential_guardian': guardian_xai,
     }
     return xai
 
@@ -739,7 +799,7 @@ async def calculate_ensemble_score(
     # 1. URL ML Engine (Module 1)
     if ML_READY and url:
         try:
-            ml_result = predict_url(url)
+            ml_result = _engine_callable('predict_url', _ml_service)(url)
             if ml_result:
                 ml_score = _valid_engine_score(ml_result.get('ml_score'))
                 if ml_score is not None:
@@ -772,12 +832,16 @@ async def calculate_ensemble_score(
     domain_result = None
     if DOMAIN_READY and url:
         try:
-            domain_res = analyze_domain(url)
+            # Enable HTML capture when Guardian is available (for credential analysis)
+            domain_res = _engine_callable('analyze_domain', _domain_service)(url, include_html=GUARDIAN_READY)
             if domain_res:
                 domain_result = domain_res
                 redirect_analysis = domain_res.get('redirect_analysis', redirect_analysis)
                 reported_domain_status = domain_res.get('status')
                 domain_score = _valid_engine_score(domain_res.get('domain_score'))
+                if domain_score is None:
+                    # Backwards compatibility: some producers report 'score'.
+                    domain_score = _valid_engine_score(domain_res.get('score'))
                 if reported_domain_status == 'restricted':
                     engine_status['domain_intelligence'] = {
                         'status': 'restricted',
@@ -818,6 +882,39 @@ async def calculate_ensemble_score(
             engine_status['domain_intelligence'] = {'status': 'error', 'reason': str(e), 'applicable': True}
             engine_status['threat_intelligence'] = {'status': 'error', 'reason': str(e), 'applicable': True}
 
+    # Credential Guardian Analysis (Phase II Module 1) - evidence-only contributor
+    # Guardian never affects ensemble scoring or risk level determination
+    guardian_evidence = None
+    if GUARDIAN_READY and domain_result and domain_result.get('html_content'):
+        try:
+            guardian_engine = CredentialRiskEngine()
+            final_url = redirect_analysis.get('final_url', url)
+            
+            guardian_assessment = guardian_engine.assess_page(
+                page_url=final_url,
+                html_content=domain_result['html_content']
+            )
+            guardian_evidence = guardian_engine.generate_ensemble_evidence(guardian_assessment)
+            
+            # Add engine status (evidence-only, never affects scoring)
+            engine_status['credential_guardian'] = guardian_evidence['engine_status']
+            
+        except Exception as e:
+            logging.error(f"Credential Guardian analysis failed: {e}")
+            engine_status['credential_guardian'] = {
+                'status': 'error',
+                'reason': str(e),
+                'applicable': False
+            }
+            guardian_evidence = None
+    
+    # Remove HTML from domain_result to prevent exposure in API responses
+    if domain_result:
+        html_fields = ['html_content', 'html_size_bytes', 'html_content_type', 
+                       'html_encoding', 'html_capture_status', 'html_capture_error']
+        for field in html_fields:
+            domain_result.pop(field, None)
+
     redirect_state = redirect_analysis.get('resolution_state', 'unavailable')
     if redirect_state == 'completed':
         engine_status['redirect'] = {'status': 'available', 'applicable': True}
@@ -849,7 +946,7 @@ async def calculate_ensemble_score(
     # 3. Vision Engine (Module 3)
     if VISION_READY and image_bytes:
         try:
-            vision_result = analyze_image_with_vision(image_bytes)
+            vision_result = _engine_callable('analyze_image_with_vision', _vision_service)(image_bytes)
             if vision_result:
                 vision_score = _valid_engine_score(vision_result.get('vision_score'))
                 if vision_score is not None:
@@ -913,7 +1010,7 @@ async def calculate_ensemble_score(
     # 4. NLP Engine (Module 2)
     if NLP_READY and text:
         try:
-            nlp_result = analyze_text_with_nlp(text)
+            nlp_result = _engine_callable('analyze_text_with_nlp', _nlp_service)(text)
             if nlp_result:
                 nlp_score = _valid_engine_score(nlp_result.get('nlp_score'))
                 if nlp_score is not None:
@@ -962,12 +1059,20 @@ async def calculate_ensemble_score(
     )
     analysis_status = 'partial' if incomplete_evidence else 'complete'
 
-    # The meta-learner consumes a fixed [ml, nlp, vision, domain] vector, so it
-    # may only run when every fusion engine produced a measurement. Feeding it
-    # engines that never ran would encode "not measured" as "measured 0.0".
-    fusion_vector_complete = all(
-        _is_available(engine_status.get(key, {})) for key in FUSION_ENGINE_KEYS
+    # The meta-learner consumes a fixed [ml, nlp, vision, domain] vector. It may
+    # run only when every *applicable* fusion engine produced a measurement and
+    # at least 3 of the 4 fusion engines were measured; engines that did not run
+    # (applicable: False, e.g. no image submitted) contribute 0.0 to the vector,
+    # which is a documented approximation of the fixed-width model input.
+    fusion_engine_status = {key: engine_status.get(key, {}) for key in FUSION_ENGINE_KEYS}
+    measured_fusion_engines = sum(
+        1 for status in fusion_engine_status.values() if _is_available(status)
     )
+    applicable_engines_ok = all(
+        _is_available(status) for status in fusion_engine_status.values()
+        if _is_applicable(status)
+    )
+    fusion_vector_complete = applicable_engines_ok and measured_fusion_engines >= 3
 
     # fusion_method describes the method that ACTUALLY produced final_score.
     # It is only set to 'meta_learner' after a successful prediction, never
@@ -1046,6 +1151,7 @@ async def calculate_ensemble_score(
         threat_result=threat_result,
         redirect_analysis=redirect_analysis,
         engine_status=engine_status,
+        guardian_evidence=guardian_evidence,
     )
 
     # The displayed XAI summary is deterministic structured evidence. Do not replace

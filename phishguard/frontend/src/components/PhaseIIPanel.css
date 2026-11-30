@@ -1,0 +1,137 @@
+.phase2-panel {
+  margin: 1.5rem auto;
+  max-width: 1100px;
+  padding: 1.5rem;
+}
+
+.phase2-panel__header {
+  margin-bottom: 1rem;
+}
+
+.phase2-panel__eyebrow {
+  font-size: 0.7rem;
+  letter-spacing: 0.12em;
+  opacity: 0.7;
+  margin: 0 0 0.25rem;
+}
+
+.phase2-panel__header h2 {
+  margin: 0 0 0.5rem;
+}
+
+.phase2-panel__header p {
+  margin: 0;
+  font-size: 0.85rem;
+  opacity: 0.8;
+  max-width: 70ch;
+}
+
+.phase2-panel__check {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+.phase2-panel__check input {
+  flex: 1;
+  padding: 0.55rem 0.75rem;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.06);
+  color: inherit;
+}
+
+.phase2-panel__check button {
+  padding: 0.55rem 1rem;
+  border-radius: 8px;
+  border: none;
+  background: #4f7cff;
+  color: #fff;
+  cursor: pointer;
+}
+
+.phase2-panel__check button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.phase2-panel__empty {
+  padding: 1rem;
+  opacity: 0.8;
+  font-size: 0.9rem;
+}
+
+.phase2-panel__results {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  font-size: 0.9rem;
+}
+
+.phase2-panel__row {
+  display: flex;
+  gap: 0.75rem;
+  align-items: baseline;
+}
+
+.phase2-panel__label {
+  min-width: 140px;
+  font-weight: 600;
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  opacity: 0.75;
+}
+
+.phase2-badge {
+  display: inline-block;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.phase2-badge--critical,
+.phase2-badge--high { background: rgba(220, 60, 60, 0.35); }
+.phase2-badge--medium,
+.phase2-badge--moderate,
+.phase2-badge--suspicious { background: rgba(230, 160, 40, 0.35); }
+.phase2-badge--low,
+.phase2-badge--clean,
+.phase2-badge--none { background: rgba(80, 200, 120, 0.3); }
+
+.phase2-panel__muted {
+  opacity: 0.7;
+  font-size: 0.82rem;
+}
+
+.phase2-panel__changes,
+.phase2-panel__factors {
+  margin: 0.2rem 0 0.4rem 215px;
+  padding-left: 1.1rem;
+  font-size: 0.82rem;
+  opacity: 0.9;
+}
+
+.phase2-panel__changes li,
+.phase2-panel__factors li {
+  margin-bottom: 0.25rem;
+}
+
+.phase2-panel__forensic {
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  padding-top: 0.75rem;
+  margin-top: 0.4rem;
+}
+
+.phase2-panel__narrative {
+  font-size: 0.85rem;
+  line-height: 1.55;
+  opacity: 0.9;
+  margin: 0.4rem 0;
+}
+
+.phase2-panel code {
+  font-size: 0.8rem;
+}

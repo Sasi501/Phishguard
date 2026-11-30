@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Account Login — Example Bank</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+</head>
+<body>
+  <header><h1>Example Bank</h1></header>
+  <main>
+    <h2>Sign in to your account</h2>
+    <form action="/auth/login" method="post" autocomplete="on">
+      <label for="u">Username</label>
+      <input type="text" id="u" name="username" autocomplete="username" required>
+      <label for="p">Password</label>
+      <input type="password" id="p" name="password" autocomplete="current-password" required>
+      <button type="submit">Sign in</button>
+    </form>
+    <p><a href="/forgot">Forgot password?</a></p>
+  </main>
+  <script src="/static/app.js" defer></script>
+</body>
+</html>
