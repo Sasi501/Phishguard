@@ -144,7 +144,7 @@ class TestReportIntegrity:
         r = await fsvc.forensic_report(ANALYST, domain="paypa1.com")
         rid = r["report"]["report_id"]
         with pytest.raises(LookupError):
-            await fsvc.get_report(OTHER, rid)
+            await fsvc.fetch_report(OTHER, rid)
         with pytest.raises(LookupError):
             await fsvc.verify_report(OTHER, rid)
 

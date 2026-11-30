@@ -2871,7 +2871,7 @@ async def forensic_get_report(report_id: str,
                               ctx: dict = Depends(_ent_actor)):
     from forensic_module import service as fsvc
     try:
-        return await fsvc.get_report(ctx, report_id)
+        return await fsvc.fetch_report(ctx, report_id)
     except Exception as e:
         _ent_error(e)
 
