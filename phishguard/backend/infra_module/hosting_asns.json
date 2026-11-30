@@ -1,0 +1,42 @@
+{
+  "dataset_version": "hosting-asns-1.0.0",
+  "note": "Versioned ASN -> hosting/cloud provider map. CLASSIFICATION FEATURE ONLY: shared hosting, CDN, cloud and free-DNS usage is NEVER malicious evidence by itself (M48 rule).",
+  "providers": {
+    "amazon_aws": [16509, 14618, 8987],
+    "google_cloud": [15169, 396982, 19527],
+    "cloudflare": [13335, 209242],
+    "microsoft_azure": [8075, 8068, 8069, 12076],
+    "digitalocean": [14061, 393406, 200130],
+    "vultr": [20473, 62567],
+    "hetzner": [24940, 212317],
+    "ovh": [16276],
+    "leaseweb": [30633, 395954],
+    "m247": [9009],
+    "contabo": [51167],
+    "choopa": [20473],
+    "sharktech": [46844],
+    "hostinger": [47583],
+    "namecheap": [22612],
+    "godaddy": [26496],
+    "ionos": [8560],
+    "hostwinds": [54290],
+    "linode_akamai": [63949, 3549],
+    "oracle_cloud": [31898],
+    "alibaba_cloud": [45102, 132203],
+    "tencent_cloud": [45090],
+    "fastly": [54113],
+    "incapsula_imperva": [19551, 62515],
+    "sucuri": [19905],
+    "stackpath_edgecast": [22822, 65037],
+    "limestone": [46606]
+  },
+  "free_dns_providers": {
+    "cloudflare_dns": [13335],
+    "google_dns": [15169],
+    "aws_route53": [16509],
+    "azure_dns": [8075],
+    "digitalocean_dns": [14061],
+    "he.net": [6939],
+    "afraid_free": [59253]
+  }
+}

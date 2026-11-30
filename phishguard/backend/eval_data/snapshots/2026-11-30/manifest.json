@@ -1,0 +1,59 @@
+{
+  "snapshot_date_utc": "2026-11-30",
+  "fetched_at_utc": "2026-11-30T04:26:22.822498+00:00",
+  "feeds": {
+    "openphish": {
+      "status": "ok",
+      "url": "https://openphish.com/feed.txt",
+      "label": 1,
+      "label_provenance": "OpenPhish community feed \u2014 feed-asserted phishing",
+      "raw_count": 300,
+      "input": 300,
+      "exact_dupes": 0,
+      "near_dupes": 251,
+      "kept": 49,
+      "elapsed_s": 22.1
+    },
+    "phishtank": {
+      "status": "ok",
+      "url": "http://data.phishtank.com/data/online-valid.csv",
+      "label": 1,
+      "label_provenance": "PhishTank online-valid \u2014 volunteer-verified phishing",
+      "raw_count": 42278,
+      "input": 42278,
+      "exact_dupes": 150,
+      "near_dupes": 19504,
+      "kept": 22624,
+      "elapsed_s": 1.4
+    },
+    "tranco": {
+      "status": "ok",
+      "url": "https://tranco-list.eu/top-1m.csv.zip",
+      "label": 0,
+      "label_provenance": "Tranco Top-1M \u2014 presumed-legitimate by popularity",
+      "raw_count": 100000,
+      "input": 100000,
+      "exact_dupes": 0,
+      "near_dupes": 8996,
+      "kept": 91004,
+      "elapsed_s": 2.5
+    }
+  },
+  "files": {
+    "phishing_openphish.csv": "b562d828d1cf6c4b75018d17eda1a1642423d3f6d27b4b0fb28d3b5e152e3529",
+    "phishing_phishtank.csv": "e31e80367c84457937101a6053febcd1b0d07f129cb0be7ac3df1b5c62d044ef",
+    "legit_tranco.csv": "d1b32bb8504f6251def4362af4a09430db45af5a18d324adb254383dbb91f151",
+    "phishing_combined.csv": "d445247de45c4ce4ce5186a45005341032607a401f34c948f51d392a44336d28"
+  },
+  "notes": [
+    "Feed labels are feed-asserted, not ground truth.",
+    "Tranco = presumed-legitimate by popularity, not verified benign.",
+    "No per-URL timestamps exist in these feeds; snapshot date is the only temporal anchor."
+  ],
+  "combined_phishing": {
+    "input": 8049,
+    "exact_dupes": 0,
+    "near_dupes": 12,
+    "kept": 8037
+  }
+}

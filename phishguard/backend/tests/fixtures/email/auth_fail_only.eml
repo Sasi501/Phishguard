@@ -1,0 +1,16 @@
+From: IT Helpdesk <it-helpdesk@forwarded-mail.example.org>
+To: employee@example.com
+Subject: Fwd: Your password expires tomorrow
+Date: Sun, 07 Jan 2024 08:00:00 +0000
+Message-ID: <fwd123@mail-forward.example.org>
+Authentication-Results: mx.example.com; spf=fail smtp.mailfrom=internal.corp.example; dkim=fail; dmarc=fail header.from=corp.example
+Received: from mail-forward.example.org by mx.example.com
+MIME-Version: 1.0
+Content-Type: text/plain; charset="utf-8"
+
+FYI - forwarded from our internal system. The original sender's domain
+failed authentication, which is common for internally forwarded mail.
+No action needed on your part; this is an automated notification.
+
+Regards,
+IT Team

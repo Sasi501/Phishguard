@@ -31,6 +31,15 @@ from motor.motor_asyncio import AsyncIOMotorClient
 
 logger = logging.getLogger("phishguard.db")
 
+
+class PersistenceUnavailable(RuntimeError):
+    """Raised when a durable write/read is required but MongoDB is unavailable.
+
+    Only raised in ``PHASE2_PERSISTENCE_MODE=strict`` (production fail-closed
+    mode).  In the default ``auto`` mode the phase2_store falls back to
+    process-local memory and reports the degraded backend honestly.
+    """
+
 # ── Client state ──────────────────────────────────────────────────────────────
 _db_client: AsyncIOMotorClient | None = None
 _last_connect_attempt: float = 0.0          # epoch seconds
@@ -153,6 +162,147 @@ def reset_db_client() -> None:
     _last_connect_attempt = 0.0
 
 
+# ── Persistence mode & health (M38) ───────────────────────────────────────────
+#
+# PHASE2_PERSISTENCE_MODE
+#   "auto"   (default) — memory fallback allowed for dev/test; every fallback
+#             is counted and reported via the store health + response header.
+#   "strict" — fail closed: persistence operations raise PersistenceUnavailable
+#             instead of silently writing to memory.  Required for production
+#             SOC/audit workloads.
+
+def persistence_mode() -> str:
+    mode = os.environ.get("PHASE2_PERSISTENCE_MODE", "auto").strip().lower()
+    return "strict" if mode in ("strict", "required", "production") else "auto"
+
+
+async def ping_db(timeout: float = 0.5) -> bool:
+    """True when MongoDB answers a ping within *timeout* seconds."""
+    import asyncio
+    db = get_db()
+    if db is None:
+        return False
+    try:
+        await asyncio.wait_for(db.command("ping"), timeout=timeout)
+        return True
+    except Exception as exc:
+        logger.debug("MongoDB ping failed: %s", exc)
+        return False
+
+
+async def persistence_state() -> dict:
+    """Safe persistence status for health endpoints — never exposes the URI,
+    credentials, or host details."""
+    db = get_db()
+    reachable = await ping_db()
+    if db is None:
+        state = "unavailable"
+    elif reachable:
+        state = "connected"
+    elif _connect_failed:
+        # Last connect attempt failed; bounded retry is pending.
+        state = "recovering"
+    else:
+        state = "degraded"
+    return {
+        "state": state,
+        "mode": persistence_mode(),
+        "reachable": reachable,
+    }
+
+
+# ── Index management (M38) ────────────────────────────────────────────────────
+#
+# Non-unique indexes are always safe to create (duplicates do not matter).
+# Unique indexes are ONLY created by ``scripts/create_indexes.py`` after a
+# duplicate audit — never automatically at startup.
+
+# (collection, keys, options) — non-unique, justified by real query patterns.
+NON_UNIQUE_INDEXES: list[tuple[str, list, dict]] = [
+    # users: login lookup by username
+    ("users", [("username", 1)], {}),
+    # hitl_queue: pending-queue scans filter on status; claim/resolve by url
+    ("hitl_queue", [("status", 1), ("created_at", -1)], {}),
+    ("hitl_queue", [("url", 1), ("status", 1)], {}),
+    ("hitl_audit", [("timestamp", -1)], {}),
+    # orgs / memberships
+    ("orgs", [("org_id", 1)], {}),
+    ("org_members", [("org_id", 1)], {}),
+    # api_keys: prefix lookup on resolve_key; org-scoped listing
+    ("api_keys", [("key_prefix", 1)], {}),
+    ("api_keys", [("org_id", 1)], {}),
+    # investigations: tenant history + idempotency lookup
+    ("investigations", [("org_id", 1), ("created_at", -1)], {}),
+    ("investigations", [("org_id", 1), ("creator", 1),
+                        ("client_request_id", 1)], {}),
+    # soc_incidents: queue filters (org+state, org+assignee, severity)
+    ("soc_incidents", [("org_id", 1), ("state", 1), ("created_at", -1)], {}),
+    ("soc_incidents", [("org_id", 1), ("assignee", 1)], {}),
+    ("soc_incidents", [("org_id", 1), ("severity", 1)], {}),
+    # soc_events: per-incident timeline
+    ("soc_events", [("incident_id", 1), ("created_at", 1)], {}),
+    # intel_evidence: scan_id lookups + org timelines
+    ("intel_evidence", [("scan_id", 1)], {}),
+    ("intel_evidence", [("org_id", 1), ("timestamp", -1)], {}),
+    ("analyst_feedback", [("org_id", 1)], {}),
+    # webhooks: subscription fan-out + delivery records
+    ("webhook_subscriptions", [("org_id", 1)], {}),
+    ("webhook_deliveries", [("org_id", 1), ("created_at", -1)], {}),
+    ("webhook_deliveries", [("hook_id", 1), ("status", 1)], {}),
+    # siem / audit / playbooks / monitoring
+    ("siem_configs", [("org_id", 1)], {}),
+    ("siem_exports", [("org_id", 1), ("created_at", -1)], {}),
+    ("admin_audit", [("org_id", 1), ("ts", -1)], {}),
+    ("response_playbooks", [("org_id", 1)], {}),
+    ("playbook_executions", [("playbook_id", 1)], {}),
+    ("monitoring_snapshots", [("started_at", -1)], {}),
+    # campaign / graph / behavior / forensic / infra modules
+    ("campaigns", [("org_id", 1)], {}),
+    ("campaign_observations", [("campaign_id", 1)], {}),
+    ("graph_entities", [("org_id", 1)], {}),
+    ("graph_edges", [("org_id", 1)], {}),
+    ("site_snapshots", [("org_id", 1)], {}),
+    ("forensic_reports", [("org_id", 1)], {}),
+    ("infra_observations", [("org_id", 1)], {}),
+]
+
+
+async def ensure_indexes() -> dict:
+    """Create the safe (non-unique) index plan.  Idempotent; never raises —
+    index failures are logged, not fatal.  Unique indexes are intentionally
+    excluded: they require the duplicate audit in scripts/create_indexes.py.
+    """
+    created, skipped, failed = [], [], []
+    db = get_db()
+    if db is None:
+        return {"created": 0, "skipped": 0, "failed": 0,
+                "reason": "mongodb_unavailable"}
+    for coll_name, keys, opts in NON_UNIQUE_INDEXES:
+        try:
+            coll = getattr(db, coll_name)
+            existing = await coll.index_information()
+            # index_information keys are index names; a matching key spec
+            # means the index already exists under some name.
+            key_spec = list(keys)
+            already = any(
+                list(idx.get("key", [])) == key_spec
+                for idx in existing.values()
+            )
+            if already:
+                skipped.append(coll_name)
+                continue
+            await coll.create_index(keys, **opts)
+            created.append(coll_name)
+        except Exception as exc:
+            failed.append({"collection": coll_name, "error": str(exc)})
+            logger.warning("create_index %s failed: %s", coll_name, exc)
+    if created or failed:
+        logger.info("ensure_indexes: created=%d skipped=%d failed=%d",
+                    len(created), len(skipped), len(failed))
+    return {"created": len(created), "skipped": len(skipped),
+            "failed": failed}
+
+
 # ── Initialisation ─────────────────────────────────────────────────────────────
 
 async def init_db() -> None:
@@ -172,6 +322,10 @@ async def init_db() -> None:
             await db.stats.insert_one(
                 {"_id": "global", "total_scans": 0, "threats_blocked": 0}
             )
+
+        # Safe (non-unique) indexes only — unique constraints require the
+        # duplicate audit performed by scripts/create_indexes.py.
+        await ensure_indexes()
     except Exception as exc:
         logger.warning(
             "Database initialisation error (proceeding without DB): %s", exc

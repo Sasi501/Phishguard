@@ -104,15 +104,14 @@ def capture_screenshot(url: str, timeout: int = 10) -> Dict[str, Any]:
 
         # Real screenshot path — Use a reliable public screenshot API instead of brittle local Selenium
         from domain_module.redirect_unwrapper import validate_url_for_fetch
+        from netsec.pinning import pinned_requests_session
         validate_url_for_fetch(url)
-        import requests
         api_url = f"https://image.thum.io/get/width/1200/crop/800/{url}"
-        resp = requests.get(api_url, timeout=timeout)
-        
-        if resp.status_code != 200 or len(resp.content) < 1000:
-            raise Exception(f"Screenshot API failed with status {resp.status_code}")
-            
-        png = resp.content
+        with pinned_requests_session() as session:
+            resp = session.get(api_url, timeout=timeout)
+            if resp.status_code != 200 or len(resp.content) < 1000:
+                raise Exception(f"Screenshot API failed with status {resp.status_code}")
+            png = resp.content
 
         # Create thumbnail and phash
         img = Image.open(io.BytesIO(png)).convert('RGB')

@@ -1,0 +1,28 @@
+{
+  "dataset_version": "1.0.0",
+  "dataset_name": "phishguard_brand_visual_references",
+  "notes": "Visual reference palettes for brand-impersonation analysis. Hex colors are approximate public brand primaries used ONLY as weak corroborating signals — never sufficient evidence alone. Token/domain authority remains in discovery_module.brand_intel.BRANDS; this file adds visual references. logo_ahash entries are reserved for future verified logo hashes (empty = feature unavailable).",
+  "brands": [
+    {"name": "paypal", "palette_hex": ["#003087", "#009cde", "#012169"], "logo_ahash": null},
+    {"name": "microsoft", "palette_hex": ["#f25022", "#7fba00", "#00a4ef", "#ffb900"], "logo_ahash": null},
+    {"name": "google", "palette_hex": ["#4285f4", "#ea4335", "#fbbc05", "#34a853"], "logo_ahash": null},
+    {"name": "apple", "palette_hex": ["#000000", "#a2aaad", "#f5f5f7"], "logo_ahash": null},
+    {"name": "amazon", "palette_hex": ["#ff9900", "#131921", "#232f3e"], "logo_ahash": null},
+    {"name": "netflix", "palette_hex": ["#e50914", "#141414", "#b20710"], "logo_ahash": null},
+    {"name": "meta", "palette_hex": ["#0866ff", "#1877f2", "#e4e6eb"], "logo_ahash": null},
+    {"name": "whatsapp", "palette_hex": ["#25d366", "#075e54", "#128c7e"], "logo_ahash": null},
+    {"name": "binance", "palette_hex": ["#f0b90b", "#1e2329", "#2ebd85"], "logo_ahash": null},
+    {"name": "coinbase", "palette_hex": ["#0052ff", "#0a0b0d", "#f5f5f5"], "logo_ahash": null},
+    {"name": "chase", "palette_hex": ["#117aca", "#003057", "#ffffff"], "logo_ahash": null},
+    {"name": "wellsfargo", "palette_hex": ["#d71e28", "#a71d31", "#ffffff"], "logo_ahash": null},
+    {"name": "bankofamerica", "palette_hex": ["#e31837", "#012169", "#ffffff"], "logo_ahash": null},
+    {"name": "dhl", "palette_hex": ["#ffcc00", "#d40511", "#000000"], "logo_ahash": null},
+    {"name": "fedex", "palette_hex": ["#4d148c", "#ff6600", "#000000"], "logo_ahash": null},
+    {"name": "usps", "palette_hex": ["#004b87", "#e31c23", "#ffffff"], "logo_ahash": null},
+    {"name": "dropbox", "palette_hex": ["#0061ff", "#1e1919", "#ffffff"], "logo_ahash": null},
+    {"name": "adobe", "palette_hex": ["#fa0f00", "#eb1000", "#000000"], "logo_ahash": null},
+    {"name": "spotify", "palette_hex": ["#1db954", "#191414", "#ffffff"], "logo_ahash": null},
+    {"name": "telegram", "palette_hex": ["#229ed9", "#ffffff"], "logo_ahash": null},
+    {"name": "roblox", "palette_hex": ["#e2231a", "#191b24"], "logo_ahash": null}
+  ]
+}

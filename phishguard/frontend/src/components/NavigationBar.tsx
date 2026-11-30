@@ -11,10 +11,32 @@ type Props = {
   onToggleSettings?: () => void
   onToggleEvaluation?: () => void
   onToggleAnalytics?: () => void
+  onToggleCampaigns?: () => void
+  onTogglePhaseII?: () => void
+  onToggleGraph?: () => void
+  onToggleIntel?: () => void
+  onToggleEmail?: () => void
+  onToggleSoc?: () => void
+  onToggleInvestigations?: () => void
+  onToggleHunt?: () => void
+  onToggleCompliance?: () => void
+  onToggleEarlyWarn?: () => void
+  onToggleDashboard?: () => void
   isRegistryOpen?: boolean
   isHITLOpen?: boolean
   isEvaluationOpen?: boolean
   isAnalyticsOpen?: boolean
+  isCampaignsOpen?: boolean
+  isPhaseIIOpen?: boolean
+  isGraphOpen?: boolean
+  isIntelOpen?: boolean
+  isEmailOpen?: boolean
+  isSocOpen?: boolean
+  isInvestigationsOpen?: boolean
+  isHuntOpen?: boolean
+  isComplianceOpen?: boolean
+  isEarlyWarnOpen?: boolean
+  isDashboardOpen?: boolean
 }
 
 export default function NavigationBar({
@@ -26,10 +48,32 @@ export default function NavigationBar({
   onToggleSettings,
   onToggleEvaluation,
   onToggleAnalytics,
+  onToggleCampaigns,
+  onTogglePhaseII,
+  onToggleGraph,
+  onToggleIntel,
+  onToggleEmail,
+  onToggleSoc,
+  onToggleInvestigations,
+  onToggleHunt,
+  onToggleCompliance,
+  onToggleEarlyWarn,
+  onToggleDashboard,
   isRegistryOpen,
   isHITLOpen,
   isEvaluationOpen,
   isAnalyticsOpen,
+  isCampaignsOpen,
+  isPhaseIIOpen,
+  isGraphOpen,
+  isIntelOpen,
+  isEmailOpen,
+  isSocOpen,
+  isInvestigationsOpen,
+  isHuntOpen,
+  isComplianceOpen,
+  isEarlyWarnOpen,
+  isDashboardOpen,
 }: Props) {
   const { t } = useTranslation()
   const [coreOnline, setCoreOnline] = useState<boolean | null>(null)
@@ -144,6 +188,83 @@ export default function NavigationBar({
               aria-label="Toggle scan analytics"
             >
               <span className="nav-bar__btn-text">Analytics</span>
+            </button>
+            <button
+              className={`nav-bar__button ${isCampaignsOpen ? 'nav-bar__button--active' : ''}`}
+              onClick={onToggleCampaigns}
+              aria-label="Toggle campaign intelligence"
+            >
+              <span className="nav-bar__btn-text">Campaigns</span>
+            </button>
+            <button
+              className={`nav-bar__button ${isPhaseIIOpen ? 'nav-bar__button--active' : ''}`}
+              onClick={onTogglePhaseII}
+              aria-label="Toggle Phase II deep analysis"
+            >
+              <span className="nav-bar__btn-text">Deep Scan</span>
+            </button>
+            <button
+              className={`nav-bar__button ${isGraphOpen ? 'nav-bar__button--active' : ''}`}
+              onClick={onToggleGraph}
+              aria-label="Toggle threat relationship graph"
+            >
+              <span className="nav-bar__btn-text">Graph</span>
+            </button>
+            <button
+              className={`nav-bar__button ${isIntelOpen ? 'nav-bar__button--active' : ''}`}
+              onClick={onToggleIntel}
+              aria-label="Toggle intelligence management"
+            >
+              <span className="nav-bar__btn-text">Intel</span>
+            </button>
+            <button
+              className={`nav-bar__button ${isEmailOpen ? 'nav-bar__button--active' : ''}`}
+              onClick={onToggleEmail}
+              aria-label="Toggle email security analysis"
+            >
+              <span className="nav-bar__btn-text">Email</span>
+            </button>
+            <button
+              className={`nav-bar__button ${isSocOpen ? 'nav-bar__button--active' : ''}`}
+              onClick={onToggleSoc}
+              aria-label="Toggle SOC workspace"
+            >
+              <span className="nav-bar__btn-text">SOC</span>
+            </button>
+            <button
+              className={`nav-bar__button ${isInvestigationsOpen ? 'nav-bar__button--active' : ''}`}
+              onClick={onToggleInvestigations}
+              aria-label="Toggle unified investigations"
+            >
+              <span className="nav-bar__btn-text">Investigations</span>
+            </button>
+            <button
+              className={`nav-bar__button ${isHuntOpen ? 'nav-bar__button--active' : ''}`}
+              onClick={onToggleHunt}
+              aria-label="Toggle threat hunting"
+            >
+              <span className="nav-bar__btn-text">Hunt</span>
+            </button>
+            <button
+              className={`nav-bar__button ${isComplianceOpen ? 'nav-bar__button--active' : ''}`}
+              onClick={onToggleCompliance}
+              aria-label="Toggle compliance and audit"
+            >
+              <span className="nav-bar__btn-text">Compliance</span>
+            </button>
+            <button
+              className={`nav-bar__button ${isEarlyWarnOpen ? 'nav-bar__button--active' : ''}`}
+              onClick={onToggleEarlyWarn}
+              aria-label="Toggle campaign early warning"
+            >
+              <span className="nav-bar__btn-text">Early Warn</span>
+            </button>
+            <button
+              className={`nav-bar__button ${isDashboardOpen ? 'nav-bar__button--active' : ''}`}
+              onClick={onToggleDashboard}
+              aria-label="Toggle global dashboard"
+            >
+              <span className="nav-bar__btn-text">Dashboard</span>
             </button>
             <button
               className={`nav-bar__button ${isEvaluationOpen ? 'nav-bar__button--active' : ''}`}

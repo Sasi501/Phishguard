@@ -1,0 +1,20 @@
+From: promos@shop.example
+To: customer@example.com
+Subject: Weekly deals inside
+Date: Thu, 04 Jan 2024 12:00:00 +0000
+Message-ID: <deals@example.com>
+Authentication-Results: mx.example.com; spf=pass; dkim=pass; dmarc=pass
+MIME-Version: 1.0
+Content-Type: text/html; charset="utf-8"
+
+<html><body>
+<p>Check out our deals:</p>
+<ul>
+<li><a href="https://shop.example/deal1">Deal one</a></li>
+<li><a href="https://shop.example/deal2">Deal two</a></li>
+<li><a href="https://t.co/abc123">Short link</a></li>
+<li><a href="https://xn--pple-43d.com/login">Verify account</a></li>
+<li><a href="http://192.168.1.1/admin">Router admin</a></li>
+<li><a href="https://paypa1-secure.xyz/login?u=https://evil.example.org">PayPal login</a></li>
+</ul>
+</body></html>

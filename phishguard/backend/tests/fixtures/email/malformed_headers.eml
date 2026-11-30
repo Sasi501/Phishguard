@@ -1,0 +1,10 @@
+From: broken@@@sender
+To: someone
+Subject: =?UTF-8?Q?Malformed_headers_test?=
+Date: not-a-real-date
+X-Custom: {{{{{unclosed
+MIME-Version: 1.0
+Content-Type: text/plain
+
+This message has deliberately malformed headers for parser-resilience testing.
+Body content follows.

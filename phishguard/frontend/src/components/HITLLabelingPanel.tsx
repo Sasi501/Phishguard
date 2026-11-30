@@ -51,6 +51,8 @@ export default function HITLLabelingPanel() {
   const [adminKey, setAdminKey] = useState<string>('');
   const [manualUrl, setManualUrl] = useState<string>('');
   const [manualLabel, setManualLabel] = useState<string>('');
+  const [analystUser, setAnalystUser] = useState<string>('');
+  const [analystPass, setAnalystPass] = useState<string>('');
   const [status, setStatus] = useState<string | null>(null);
   const [isAuthorized, setIsAuthorized] = useState<boolean>(false);
   const [selectedUrl, setSelectedUrl] = useState<string | null>(null);
@@ -264,6 +266,23 @@ export default function HITLLabelingPanel() {
       } catch {
         // Submission remains available when optional evidence capture fails.
       }
+      // HITL submission requires an analyst token (M24) — the queue is
+      // admin-reviewed, so anonymous labels could poison it.
+      if (!analystUser.trim() || !analystPass) {
+        setStatus('Analyst username and password are required to submit a report.');
+        return;
+      }
+      const loginRes = await fetch('/api/login/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: analystUser.trim(), password: analystPass }),
+      });
+      if (!loginRes.ok) {
+        setStatus('Analyst login failed — check credentials.');
+        return;
+      }
+      const { token } = await loginRes.json();
+
       const form = new FormData();
       form.append('url', manualUrl.trim());
       form.append('user_label', manualLabel);
@@ -273,6 +292,7 @@ export default function HITLLabelingPanel() {
 
       const response = await fetch('/api/hitl/submit/', {
         method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
         body: form
       });
 
@@ -330,6 +350,26 @@ export default function HITLLabelingPanel() {
             <option value="suspicious">Suspicious</option>
             <option value="safe">Safe</option>
           </select>
+          <label htmlFor="hitl-analyst-user">Analyst username</label>
+          <input
+            id="hitl-analyst-user"
+            type="text"
+            placeholder="Analyst username"
+            value={analystUser}
+            onChange={e => setAnalystUser(e.target.value)}
+            autoComplete="username"
+            required
+          />
+          <label htmlFor="hitl-analyst-pass">Analyst password</label>
+          <input
+            id="hitl-analyst-pass"
+            type="password"
+            placeholder="Analyst password"
+            value={analystPass}
+            onChange={e => setAnalystPass(e.target.value)}
+            autoComplete="current-password"
+            required
+          />
           <button type="submit" className="btn btn-primary">Report URL</button>
         </form>
       </div>

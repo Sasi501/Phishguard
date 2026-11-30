@@ -3,16 +3,17 @@
 // Backend analysis is authoritative; ONNX is only an explicitly labeled pre-screen.
 
 import {
-  BACKEND_BASE_URL,
-  HEALTH_URL,
   HEALTH_TIMEOUT_MS,
   REQUEST_TIMEOUT_MS,
-  SCAN_URL,
+  resolveBackendConfig,
 } from './config.js';
+import { fetchWithTimeout } from './http.js';
+import { getValidToken } from './authStore.js';
 
 // ─── On-Device ONNX Inference ──────────────────────────────────────────────
 // Uses onnxruntime-web via CDN — no build step required
 import { extractFeatures } from './feature_extractor.js';
+import ort from '../vendor/onnx/ort.min.js';
 
 // The vector fed to the session is always built from model_meta.json, which
 // backend/ml/export_onnx.py writes directly from the trained model's own
@@ -22,8 +23,12 @@ import { extractFeatures } from './feature_extractor.js';
 // the pre-screen is null — nothing is fabricated; the backend stays the only
 // source of truth.
 
-const ONNX_CDN = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.19.2/dist/ort.min.js';
+// onnxruntime-web is vendored locally: MV3 forbids remote code and
+// import() is unavailable in service workers, so the runtime and its wasm
+// binaries must ship inside the extension package.
 const ONNX_MODEL_PATH = chrome.runtime.getURL('model/phishguard_url_classifier.onnx');
+ort.env.wasm.wasmPaths = chrome.runtime.getURL('vendor/onnx/');
+ort.env.wasm.numThreads = 1;
 const ONNX_META_PATH = chrome.runtime.getURL('model/model_meta.json');
 const LOCAL_CONFIDENCE_THRESHOLD = 0.65; // Only trust local if score >= 65% or <= 35%
 
@@ -76,9 +81,6 @@ async function _loadOnnxRuntime() {
   if (_onnxLoading) return;
   _onnxLoading = true;
   try {
-    // Dynamically import onnxruntime-web from CDN
-    const { default: ort } = await import(ONNX_CDN);
-
     const metaResponse = await fetch(ONNX_META_PATH);
     if (!metaResponse.ok) {
       throw new Error(`model_meta.json unavailable (HTTP ${metaResponse.status}).`);
@@ -252,29 +254,24 @@ function getRedirectAnalysis(raw) {
   };
 }
 
-async function fetchWithTimeout(url, options, timeoutMs) {
-  const controller = new AbortController();
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, timeoutMs);
-  const abortFromCaller = () => controller.abort();
-  options.signal?.addEventListener("abort", abortFromCaller, { once: true });
-
+/**
+ * Return Authorization headers when the user logged in via the popup.
+ * The scan endpoints are public, but attaching the token lets protected
+ * analyst endpoints accept the same session and keeps the credential
+ * available for future gated calls. Never logs or exposes the token.
+ */
+async function authHeaders() {
   try {
-    return await fetch(url, { ...options, signal: controller.signal });
-  } catch (error) {
-    if (timedOut) {
-      const timeoutError = new Error(`Request timed out after ${timeoutMs} ms.`);
-      timeoutError.code = "REQUEST_TIMEOUT";
-      throw timeoutError;
+    // M36: token lives in chrome.storage.session (not readable by content
+    // scripts); getValidToken also purges expired tokens.
+    const token = await getValidToken();
+    if (token) {
+      return { Authorization: `Bearer ${token}` };
     }
-    throw error;
-  } finally {
-    clearTimeout(timer);
-    options.signal?.removeEventListener("abort", abortFromCaller);
+  } catch {
+    // storage unavailable — proceed unauthenticated
   }
+  return {};
 }
 
 async function responseError(response) {
@@ -286,7 +283,7 @@ async function responseError(response) {
   }
 }
 
-export function mapBackendResult(raw, url) {
+export function mapBackendResult(raw, url, serverUrl = null) {
   const score = raw.ensemble_score_percent;
   const validScore = typeof score === "number" && Number.isFinite(score) && score >= 0 && score <= 100;
   const validRiskLevel = ["safe", "suspicious", "phishing"].includes(raw.ensemble_risk_level);
@@ -328,7 +325,7 @@ export function mapBackendResult(raw, url) {
     engine_signals: engineSignals,
     engine_status: raw.engine_status || {},
     redirect_analysis: getRedirectAnalysis(raw),
-    server_url: BACKEND_BASE_URL,
+    server_url: serverUrl,
   };
 }
 
@@ -354,14 +351,52 @@ async function saveTabState(tabId, data) {
   }
 }
 
+// Best-effort Campaign DNA lookup. Read-only (record=false semantics via the
+// /match/ endpoint) and only attempted for non-safe results to avoid doubling
+// fetch cost on every navigation. Any failure yields null — never blocks scan.
+async function fetchCampaignMatch(url, signal, campaignMatchUrl) {
+  try {
+    const response = await fetchWithTimeout(
+      campaignMatchUrl,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(await authHeaders()) },
+        body: JSON.stringify({ url }),
+        signal,
+      },
+      Math.min(REQUEST_TIMEOUT_MS, 20000),
+    );
+    if (!response.ok) return null;
+    const data = await response.json();
+    const similar = Array.isArray(data?.similarity?.similar) ? data.similarity.similar : [];
+    const linkable = similar.filter(s =>
+      s?.comparison && ["strong_candidate", "possible", "weak"].includes(s.comparison.classification)
+    );
+    if (linkable.length === 0) return null;
+    const best = linkable[0];
+    const cmp = best.comparison || {};
+    return {
+      classification: cmp.classification || "possible",
+      score_percent: Number.isFinite(cmp.score) ? Number((cmp.score * 100).toFixed(1)) : null,
+      campaign_id: best.campaign_id || null,
+      related_domain: best.domain || null,
+      dimensions_matched: Number.isFinite(cmp.dimensions_matched) ? cmp.dimensions_matched : null,
+      reasons_for: Array.isArray(cmp.reasons_for) ? cmp.reasons_for.slice(0, 3) : [],
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function analyzeURL(url, tabId, signal) {
+  const cfg = await resolveBackendConfig();
   if (!/^https?:\/\//i.test(url)) {
     await saveTabState(tabId, {
       url,
       state: "unavailable",
       backend_status: "unknown",
       error: "Only HTTP and HTTPS pages can be analyzed.",
-      server_url: BACKEND_BASE_URL,
+      server_url: cfg.baseUrl,
     });
     return;
   }
@@ -371,13 +406,13 @@ export async function analyzeURL(url, tabId, signal) {
     state: "loading",
     backend_status: "connecting",
     message: "Connecting to the PhishGuard analysis server...",
-    server_url: BACKEND_BASE_URL,
+    server_url: cfg.baseUrl,
   });
 
   let healthResponse;
   try {
     healthResponse = await fetchWithTimeout(
-      HEALTH_URL,
+      cfg.healthUrl,
       { method: "GET", signal },
       HEALTH_TIMEOUT_MS,
     );
@@ -393,8 +428,8 @@ export async function analyzeURL(url, tabId, signal) {
     const localResult = await localInfer(url);
     if (signal.aborted) return;
     const message = error.code === "REQUEST_TIMEOUT"
-      ? `Backend health check timed out at ${BACKEND_BASE_URL}.`
-      : `Unable to reach the backend at ${BACKEND_BASE_URL}: ${error.message}`;
+      ? `Backend health check timed out at ${cfg.baseUrl}.`
+      : `Unable to reach the backend at ${cfg.baseUrl}: ${error.message}`;
     await saveTabState(tabId, {
       url,
       state: "offline",
@@ -407,7 +442,7 @@ export async function analyzeURL(url, tabId, signal) {
             label: "LOCAL PRE-SCREEN ONLY",
           }
         : null,
-      server_url: BACKEND_BASE_URL,
+      server_url: cfg.baseUrl,
     });
     return;
   }
@@ -417,15 +452,20 @@ export async function analyzeURL(url, tabId, signal) {
     state: "loading",
     backend_status: "online",
     message: "PhishGuard online. Analyzing the current tab URL...",
-    server_url: BACKEND_BASE_URL,
+    server_url: cfg.baseUrl,
   });
 
   try {
     const formData = new FormData();
     formData.append("url", url);
     const response = await fetchWithTimeout(
-      SCAN_URL,
-      { method: "POST", body: formData, signal },
+      cfg.scanUrl,
+      {
+        method: "POST",
+        body: formData,
+        signal,
+        headers: await authHeaders(),
+      },
       REQUEST_TIMEOUT_MS,
     );
     if (!response.ok) {
@@ -434,13 +474,18 @@ export async function analyzeURL(url, tabId, signal) {
         state: "error",
         backend_status: "online",
         error: await responseError(response),
-        server_url: BACKEND_BASE_URL,
+        server_url: cfg.baseUrl,
       });
       return;
     }
 
     const raw = await response.json();
-    await saveTabState(tabId, mapBackendResult(raw, url));
+    const mapped = mapBackendResult(raw, url, cfg.baseUrl);
+    if (["suspicious", "phishing"].includes(mapped.state)) {
+      const campaignMatch = await fetchCampaignMatch(url, signal, cfg.campaignMatchUrl);
+      if (campaignMatch) mapped.campaign_match = campaignMatch;
+    }
+    await saveTabState(tabId, mapped);
   } catch (error) {
     if (signal.aborted) return;
     await saveTabState(tabId, {
@@ -450,7 +495,7 @@ export async function analyzeURL(url, tabId, signal) {
       error: error.code === "REQUEST_TIMEOUT"
         ? `Backend analysis timed out after ${REQUEST_TIMEOUT_MS} ms.`
         : `Backend analysis failed: ${error.message}`,
-      server_url: BACKEND_BASE_URL,
+      server_url: cfg.baseUrl,
     });
   }
 }
@@ -518,11 +563,4 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     sendResponse({ ok: false, error: error.message });
   });
   return true;
-});
-
-// ─── Auto-set demo token so popup skips login gate ────────────────────────
-chrome.storage.local.get(["pg_token"], (stored) => {
-  if (!stored.pg_token) {
-    chrome.storage.local.set({ pg_token: "demo-token" });
-  }
 });

@@ -6,7 +6,15 @@ Now backed by MongoDB!
 import inspect
 import time
 from typing import Dict, Any, List, Optional
-from db import get_db
+from db import get_db, PersistenceUnavailable
+
+
+def _require_db():
+    """M38: fail honestly when MongoDB is unavailable instead of AttributeError."""
+    db = get_db()
+    if db is None:
+        raise PersistenceUnavailable("MongoDB unavailable — HITL queue requires persistence")
+    return db
 
 REVIEW_STATUSES = {"pending", "under_review", "resolved", "needs_investigation"}
 FINAL_LABELS = {"phishing", "safe", "suspicious"}
@@ -88,7 +96,7 @@ async def submit_url(
     evidence_snapshot: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Submit a URL for review."""
-    db = get_db()
+    db = _require_db()
     queue = db.hitl_queue
     
     # Check if already exists in queue (pending)
@@ -121,7 +129,7 @@ async def submit_url(
 
 async def get_pending_urls() -> List[Dict[str, Any]]:
     """Get queued cases that still require analyst action."""
-    db = get_db()
+    db = _require_db()
     cursor = db.hitl_queue.find({"status": {"$in": ["pending", "under_review"]}})
     results = []
     async for doc in cursor:
@@ -132,7 +140,7 @@ async def set_case_status(url: str, status: str, reviewer: str) -> Optional[Dict
     """Move a case into an explicit workflow state without changing its verdict."""
     if status not in {"under_review", "pending"}:
         raise ValueError("Unsupported HITL workflow status")
-    db = get_db()
+    db = _require_db()
     now = time.time()
     result = await db.hitl_queue.find_one_and_update(
         {"url": url},
@@ -155,7 +163,7 @@ async def resolve_url(
     """Resolve a URL labeling request."""
     if final_label not in FINAL_LABELS | {"needs_investigation"}:
         raise ValueError("Unsupported HITL verdict")
-    db = get_db()
+    db = _require_db()
     
     # Update or insert into hitl_queue
     now = time.time()
@@ -209,7 +217,7 @@ async def resolve_url(
 
 async def get_audit_logs() -> List[Dict[str, Any]]:
     """Get all audit logs."""
-    db = get_db()
+    db = _require_db()
     cursor = db.hitl_audit.find().sort("timestamp", -1)
     results = []
     async for doc in cursor:
@@ -218,7 +226,7 @@ async def get_audit_logs() -> List[Dict[str, Any]]:
 
 async def check_hitl_override(url: str) -> Optional[Dict[str, Any]]:
     """Check if URL has a resolved human override."""
-    db = get_db()
+    db = _require_db()
     item = await db.hitl_queue.find_one({"url": url, "status": "resolved"})
     
     if item and item.get("final_label") in FINAL_LABELS:

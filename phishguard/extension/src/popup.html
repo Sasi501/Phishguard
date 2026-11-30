@@ -224,6 +224,25 @@
       color: var(--safe);
     }
 
+    /* Campaign DNA association */
+    .campaign-box {
+      margin: 0 16px 16px;
+      padding: 12px 14px;
+      border: 1px solid rgba(255,0,60,0.35);
+      background: rgba(255,0,60,0.06);
+    }
+    .campaign-title {
+      color: var(--color-neon-crimson);
+      font-family: var(--font-heading);
+      font-size: 10px;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      margin-bottom: 8px;
+    }
+    .campaign-summary { font-size: 12px; color: var(--color-text-main); line-height: 1.5; margin-bottom: 6px; }
+    .campaign-meta { font-family: var(--font-mono); font-size: 10px; color: var(--color-text-muted); overflow-wrap: anywhere; }
+    .campaign-reasons { margin: 6px 0 0; padding-left: 14px; font-size: 10px; color: var(--color-text-muted); }
+
     /* Redirect evidence */
     .redirect-box {
       margin: 0 16px 16px;
@@ -302,6 +321,18 @@
     .footer-brand.offline { color: var(--color-neon-crimson); }
     .footer-brand.connecting { color: var(--color-neon-cyan); }
     .footer-brand.unknown { color: var(--color-neon-amber); }
+    .logout-button {
+      font-family: var(--font-mono);
+      font-size: 9px;
+      letter-spacing: 0.12em;
+      color: var(--color-text-muted);
+      background: none;
+      border: 1px solid var(--color-border, rgba(255,255,255,0.15));
+      border-radius: 4px;
+      padding: 3px 8px;
+      cursor: pointer;
+    }
+    .logout-button:hover { color: var(--color-neon-crimson, #ff003c); border-color: var(--color-neon-crimson, #ff003c); }
     .engine-signal {
       display: grid;
       grid-template-columns: 1fr auto;
@@ -329,6 +360,28 @@
       cursor: pointer;
     }
     .retry-button:disabled { opacity: 0.5; cursor: wait; }
+    .report-button {
+      display: block;
+      margin: -4px 16px 8px;
+      width: calc(100% - 32px);
+      padding: 9px 14px;
+      border: 1px solid rgba(255,179,71,0.7);
+      border-radius: 8px;
+      background: rgba(255,179,71,0.08);
+      color: #ffb347;
+      font-family: var(--font-heading);
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      cursor: pointer;
+    }
+    .report-button:disabled { opacity: 0.5; cursor: wait; }
+    .report-status {
+      margin: 0 16px 12px;
+      font-size: 11px;
+      color: var(--color-text-muted);
+      font-family: var(--font-mono);
+      overflow-wrap: anywhere;
+    }
     .local-prescreen {
       display: none;
       margin: 0 16px 16px;
@@ -469,6 +522,9 @@
 
   <button class="retry-button" id="retry-button" type="button" style="display:none">RETRY ANALYSIS</button>
 
+  <button class="report-button" id="report-button" type="button" style="display:none">REPORT TO SOC</button>
+  <div class="report-status" id="report-status" style="display:none"></div>
+
   <div class="local-prescreen" id="local-prescreen">
     <strong>LOCAL PRE-SCREEN ONLY · NOT A FINAL RESULT</strong>
     <span id="local-prescreen-risk"></span>
@@ -483,6 +539,13 @@
     <span class="url-text" id="url-text"></span>
   </div>
 
+  <div class="campaign-box glass-card" id="campaign-box" style="display:none">
+    <div class="campaign-title">Campaign DNA Association</div>
+    <div class="campaign-summary" id="campaign-summary"></div>
+    <div class="campaign-meta" id="campaign-meta"></div>
+    <ul class="campaign-reasons" id="campaign-reasons"></ul>
+  </div>
+
   <div class="redirect-box glass-card" id="redirect-box" style="display:none">
     <div class="redirect-title">Redirect Evidence</div>
     <div class="redirect-summary" id="redirect-summary"></div>
@@ -493,6 +556,7 @@
   <!-- Footer -->
   <div class="footer">
     <span class="footer-brand connecting" id="backend-indicator">CONNECTING TO PHISHGUARD...</span>
+    <button id="logout-button" class="logout-button" style="display:none" title="Sign out">SIGN OUT</button>
   </div>
 
   <script type="module" src="popup.js"></script>

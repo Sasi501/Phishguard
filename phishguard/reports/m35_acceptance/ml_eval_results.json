@@ -1,0 +1,134 @@
+{
+  "model": "url_ml_catboost",
+  "n": 5000,
+  "class_balance": {
+    "positives": 2485,
+    "negatives": 2515,
+    "positive_rate": 0.497
+  },
+  "at_threshold": {
+    "threshold": 0.5,
+    "tp": 2409,
+    "fp": 30,
+    "tn": 2485,
+    "fn": 76,
+    "precision": 0.9877,
+    "recall": 0.9694,
+    "f1": 0.9785,
+    "false_positive_rate": 0.0119
+  },
+  "best_f1_threshold": {
+    "threshold": 0.5,
+    "tp": 2409,
+    "fp": 30,
+    "tn": 2485,
+    "fn": 76,
+    "precision": 0.9877,
+    "recall": 0.9694,
+    "f1": 0.9785,
+    "false_positive_rate": 0.0119
+  },
+  "pr_auc": 1.0,
+  "roc_auc": 0.9961,
+  "brier_score": 0.017,
+  "ece": 0.0047,
+  "calibration": [
+    {
+      "bin": "0.0-0.1",
+      "count": 2347,
+      "mean_score": 0.0134,
+      "observed_rate": 0.0111,
+      "gap": 0.0023
+    },
+    {
+      "bin": "0.1-0.2",
+      "count": 94,
+      "mean_score": 0.1312,
+      "observed_rate": 0.1489,
+      "gap": -0.0178
+    },
+    {
+      "bin": "0.2-0.3",
+      "count": 52,
+      "mean_score": 0.2536,
+      "observed_rate": 0.2885,
+      "gap": -0.0348
+    },
+    {
+      "bin": "0.3-0.4",
+      "count": 33,
+      "mean_score": 0.3582,
+      "observed_rate": 0.3636,
+      "gap": -0.0054
+    },
+    {
+      "bin": "0.4-0.5",
+      "count": 35,
+      "mean_score": 0.4514,
+      "observed_rate": 0.2571,
+      "gap": 0.1942
+    },
+    {
+      "bin": "0.5-0.6",
+      "count": 18,
+      "mean_score": 0.5538,
+      "observed_rate": 0.5,
+      "gap": 0.0538
+    },
+    {
+      "bin": "0.6-0.7",
+      "count": 10,
+      "mean_score": 0.6549,
+      "observed_rate": 0.5,
+      "gap": 0.1549
+    },
+    {
+      "bin": "0.7-0.8",
+      "count": 30,
+      "mean_score": 0.7486,
+      "observed_rate": 0.7667,
+      "gap": -0.0181
+    },
+    {
+      "bin": "0.8-0.9",
+      "count": 48,
+      "mean_score": 0.8493,
+      "observed_rate": 0.9375,
+      "gap": -0.0882
+    },
+    {
+      "bin": "0.9-1.0",
+      "count": 2333,
+      "mean_score": 0.9976,
+      "observed_rate": 0.9974,
+      "gap": 0.0002
+    }
+  ],
+  "dropped": {
+    "missing_score": 0,
+    "missing_label": 0,
+    "missing_timestamp": 5000
+  },
+  "notes": [],
+  "heuristic": true,
+  "eval_wall_seconds": 839.29,
+  "n_scored": 5000,
+  "throughput_urls_per_sec": 6.0,
+  "dataset_provenance": {
+    "source": "PhishTank online-valid + Tranco Top-1M (see ml/data/download_data.py)",
+    "rows": 99996,
+    "split": "sklearn train_test_split test_size=0.2 random_state=42 stratify=label \u2014 identical to ml/train_model.py",
+    "test_rows": 5000
+  },
+  "baseline_always_safe": {
+    "threshold": 0.5,
+    "tp": 0,
+    "fp": 0,
+    "tn": 2515,
+    "fn": 2485,
+    "precision": null,
+    "recall": 0.0,
+    "f1": null,
+    "false_positive_rate": 0.0
+  }
+}

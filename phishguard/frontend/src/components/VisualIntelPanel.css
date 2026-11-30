@@ -1,0 +1,76 @@
+.visual-intel {
+  margin-top: 1rem;
+  padding: 1rem 1.25rem;
+}
+
+.visual-intel__header h2 {
+  margin: 0 0 0.25rem;
+  font-size: 1.05rem;
+}
+
+.visual-intel__header p {
+  margin: 0;
+  font-size: 0.85rem;
+  opacity: 0.8;
+}
+
+.visual-intel__summary {
+  margin: 0.75rem 0 0;
+  font-size: 0.9rem;
+}
+
+.visual-intel__candidates {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+}
+
+.visual-intel__candidate {
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  padding: 0.6rem 0.8rem;
+}
+
+.visual-intel__candidate-head {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.visual-intel__score {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.visual-intel__conf {
+  font-size: 0.75rem;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.visual-intel__conf--high { border-color: #e5484d; color: #e5484d; }
+.visual-intel__conf--medium { border-color: #f5a524; color: #f5a524; }
+.visual-intel__conf--low { opacity: 0.7; }
+
+.visual-intel__signals {
+  margin: 0.4rem 0 0;
+  padding-left: 1.1rem;
+  font-size: 0.8rem;
+}
+
+.visual-intel__signals--support li { color: #46a758; }
+.visual-intel__signals--contra li { color: #f5a524; }
+
+.visual-intel__muted {
+  margin-top: 0.5rem;
+  font-size: 0.85rem;
+  opacity: 0.7;
+}
+
+.visual-intel__limitations {
+  margin-top: 0.75rem;
+  font-size: 0.78rem;
+  opacity: 0.65;
+}

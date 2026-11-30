@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Release/default posture: TLS only. Cleartext is never permitted here.
+     Debug builds override this file via src/debug/res/xml/ to allow the
+     local development backend (emulator loopback / LAN dev host). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>

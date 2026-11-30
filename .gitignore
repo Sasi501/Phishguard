@@ -52,3 +52,14 @@ __MACOSX/
 brain/
 scratch/
 reports/llm-ensemble-smoke-tests*.md
+
+# Android signing material & build artifacts — never commit
+*.keystore
+*.jks
+*.apk
+*.aab
+
+# Gradle caches, machine-local SDK paths, Windows NUL artifacts
+.gradle/
+local.properties
+nul

@@ -1,0 +1,38 @@
+╔══════════════════════════════════════════════════════════════════════════╗
+║                     PHISHGUARD ADMIN ACCESS KEY                          ║
+╚══════════════════════════════════════════════════════════════════════════╝
+
+🔑 YOUR ADMIN KEY:
+   <generate-and-store-a-random-admin-key>
+
+📍 LOCATION:
+   phishguard/backend/.env
+   Variable: ADMIN_API_KEY
+
+⚠️  KEEP THIS SECURE - Full admin access to HITL and registry operations
+
+───────────────────────────────────────────────────────────────────────────
+
+📋 QUICK COMMANDS:
+
+View Pending Cases:
+   curl -H "X-ADMIN-KEY: ${ADMIN_API_KEY}" \
+        http://localhost:8000/api/hitl/pending/
+
+Resolve Case as Phishing:
+   curl -X POST -H "X-ADMIN-KEY: ${ADMIN_API_KEY}" \
+        -F "url=https://evil-site.com" \
+        -F "final_label=phishing" \
+        -F "reviewer=admin" \
+        http://localhost:8000/api/hitl/resolve/
+
+View Audit Logs:
+   curl -H "X-ADMIN-KEY: ${ADMIN_API_KEY}" \
+        http://localhost:8000/api/hitl/audit-logs/
+
+───────────────────────────────────────────────────────────────────────────
+
+📖 FULL DOCUMENTATION:
+   See HITL_ADMIN_GUIDE.md for complete usage instructions
+
+╚══════════════════════════════════════════════════════════════════════════╝

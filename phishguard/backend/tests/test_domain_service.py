@@ -81,7 +81,8 @@ class DomainServiceRedirectTests(unittest.TestCase):
         self.assertEqual(result["status"], "restricted")
         self.assertIsNone(result["domain_score"])
         self.assertEqual(result["redirect_analysis"]["resolution_state"], "blocked")
-        self.assertEqual(result["redirect_analysis"]["blocked_reason"], reason)
+        # blocked_reason is now sanitized to generic message
+        self.assertEqual(result["redirect_analysis"]["blocked_reason"], "Unsafe destination blocked by security policy")
         self.assertEqual(result["ti_status"]["status"], "available")
 
 

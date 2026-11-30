@@ -121,9 +121,35 @@ export interface RedirectAnalysis {
   blocked_reason?: string | null
 }
 
+export interface VisualBrandCandidate {
+  brand: string
+  similarity_score: number
+  confidence?: string
+  supporting_signals?: string[]
+  contradictory_signals?: string[]
+  ocr_evidence?: Record<string, unknown>
+  domain_evidence?: Record<string, unknown>
+  login_evidence?: Record<string, unknown>
+}
+
+export interface VisualIntelResult {
+  detector_id?: string
+  detector_version?: string
+  status?: string
+  reason?: string | null
+  summary?: string
+  brand_candidates?: VisualBrandCandidate[]
+  metrics?: Record<string, unknown>
+  limitations?: string[]
+  provenance?: Record<string, unknown>
+  elapsed_ms?: number
+}
+
 export interface AnalyzeResponse {
   ensemble_risk_level: RiskLevel
   ensemble_score_percent: number | null   // 0–100 when a numerical result is available
+  visual_intel?: VisualIntelResult | null
+  visual_intelligence?: VisualIntelResult | null
   xai_summary: string
   xai?: XaiEvidence
   individual_scores_percent: Record<string, number>
