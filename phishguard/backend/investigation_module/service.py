@@ -199,6 +199,7 @@ async def record_investigation(
     client_request_id: Optional[str] = None,
     status: str = "completed",
     store_report: bool = True,
+    intake: Optional[dict] = None,
 ) -> dict:
     """Persist a normalized investigation record.  ``ctx`` must be a
     resolved principal (org_id from membership — never client input)."""
@@ -222,6 +223,7 @@ async def record_investigation(
         "kind": kind,
         "client": client,
         "client_request_id": client_request_id,
+        "intake": intake,   # M45 versioned envelope (may be None for legacy callers)
         "target": _clean(target),
         "filename": _clean(filename, 200),
         "status": status,

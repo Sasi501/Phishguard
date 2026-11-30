@@ -68,7 +68,7 @@ export default function CompliancePanel() {
     setToken(t)
   }
 
-  const load = useCallback(async (t: string) => {
+  const load = useCallback(async () => {
     try {
       const [p, a, c, r, e] = await Promise.all([
         api('/api/compliance/posture/'),
@@ -82,7 +82,7 @@ export default function CompliancePanel() {
     } catch (err) { setMessage(err instanceof Error ? err.message : 'Load failed') }
   }, [api])
 
-  useEffect(() => { if (token) void load(token) }, [token, load])
+  useEffect(() => { if (token) void load() }, [token, load])
 
   const refreshActivity = async () => {
     try {
@@ -115,7 +115,7 @@ export default function CompliancePanel() {
   }
 
   const archivePolicy = async (pid: string) => {
-    try { await api(`/api/compliance/retention/${pid}/`, { method: 'DELETE' }); await load(token!) }
+    try { await api(`/api/compliance/retention/${pid}/`, { method: 'DELETE' }); await load() }
     catch (e) { setMessage(e instanceof Error ? e.message : 'Failed') }
   }
 

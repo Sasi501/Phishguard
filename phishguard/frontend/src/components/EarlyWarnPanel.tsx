@@ -15,7 +15,8 @@ type Candidate = {
   corroboration?: number; member_domains?: string[]; indicators?: Indicator[]
   growth?: { domains_total?: number; active_24h?: number; trajectory?: string }
   horizon_hours?: number; last_seen?: number; first_seen?: number
-  linked_incidents?: string[]; prediction?: { is_verified_threat?: boolean }
+  linked_incidents?: string[]
+  prediction?: { is_verified_threat?: boolean; claim?: string; horizon_hours?: number }
   my_feedback?: { verdict?: string; note?: string } | null
 }
 type Dashboard = {

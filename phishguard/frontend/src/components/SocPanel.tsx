@@ -131,6 +131,7 @@ export default function SocPanel() {
   const [adjVerdict, setAdjVerdict] = useState('false_positive')
   const [adjRationale, setAdjRationale] = useState('')
   const [report, setReport] = useState<Record<string, unknown> | null>(null)
+  const [orch, setOrch] = useState<{ runs: any[]; recs: any[]; approvals: any[] } | null>(null)
 
   const api = useCallback(async (path: string, opts: RequestInit = {}) => {
     const res = await fetch(path, {
@@ -179,6 +180,15 @@ export default function SocPanel() {
       setSelectedId(id)
       setView('detail')
       setReport(null)
+      try {
+        const [runs, recs, aps] = await Promise.all([
+          api(`/api/soc/orchestration/runs/?incident_id=${id}`),
+          api('/api/soc/orchestration/recommendations/'),
+          api('/api/soc/orchestration/approvals/'),
+        ])
+        setOrch({ runs: runs.runs || [], recs: recs.recommendations || [],
+                  approvals: aps.approvals || [] })
+      } catch { setOrch(null) }
     } catch (e) { setMessage(e instanceof Error ? e.message : 'Load failed') }
   }, [api, token])
 
@@ -499,6 +509,77 @@ export default function SocPanel() {
                   <pre>{JSON.stringify(report, null, 2).slice(0, 6000)}</pre>
                 </details>
               )}
+
+              <h4>Orchestration</h4>
+              <button disabled={busy}
+                      onClick={() => act(async () => {
+                        await api('/api/soc/orchestration/runs/', {
+                          method: 'POST',
+                          body: JSON.stringify({
+                            workflow_id: 'investigation_triage',
+                            incident_id: inc.incident_id,
+                            client_request_id: crypto.randomUUID(),
+                          }),
+                        })
+                      }, 'Triage run started')}>Run triage</button>
+              {(orch?.runs || []).filter(r => r.incident_id === inc.incident_id).map(r => (
+                <div key={r.run_id} className="soc-note">
+                  <p><b>{r.workflow_id}</b> — {r.status}
+                     {r.failure_reason ? ` (${r.failure_reason})` : ''} ·{' '}
+                     {fmtTime(r.started_at)}{r.status === 'running' && (
+                       <button className="soc-link" onClick={() => act(() =>
+                         api(`/api/soc/orchestration/runs/${r.run_id}/cancel/`,
+                             { method: 'POST' }), 'Run cancelled')}>cancel</button>
+                     )}
+                  </p>
+                  {(r.findings || []).slice(0, 3).map((f: any, i: number) => (
+                    <p key={i} className="soc-muted">• {f.finding} ({f.confidence})</p>
+                  ))}
+                </div>
+              ))}
+              {(orch?.recs || []).filter(r =>
+                (orch?.runs || []).some(run => run.run_id === r.run_id &&
+                  run.incident_id === inc.incident_id)).map(rec => {
+                const ap = (orch?.approvals || []).find(a =>
+                  a.recommendation_id === rec.recommendation_id &&
+                  a.status === 'pending')
+                return (
+                  <div key={rec.recommendation_id} className="soc-note">
+                    <p><b>{rec.kind}</b> — {rec.reason}
+                       <span className="soc-badge">{rec.approval_status}</span></p>
+                    {rec.action && rec.status === 'pending' && !ap && (
+                      <button className="soc-link" disabled={busy}
+                              onClick={() => act(() => api(
+                                `/api/soc/orchestration/recommendations/${rec.recommendation_id}/request-approval/`,
+                                { method: 'POST' }), 'Approval requested')}>request approval</button>
+                    )}
+                    {ap && (
+                      <span>
+                        <button className="soc-link" disabled={busy}
+                                onClick={() => act(() => api(
+                                  `/api/soc/orchestration/approvals/${ap.approval_id}/decide/`,
+                                  { method: 'POST',
+                                    body: JSON.stringify({ approve: true }) }),
+                                  'Approved')}>approve</button>{' '}
+                        <button className="soc-link" disabled={busy}
+                                onClick={() => act(() => api(
+                                  `/api/soc/orchestration/approvals/${ap.approval_id}/decide/`,
+                                  { method: 'POST',
+                                    body: JSON.stringify({ approve: false }) }),
+                                  'Rejected')}>reject</button>
+                      </span>
+                    )}
+                    {rec.status === 'executed' && (
+                      <span className="soc-badge soc-state--fp">executed</span>)}
+                    {rec.approval_status === 'approved' && rec.status === 'pending' && (
+                      <button className="soc-link" disabled={busy}
+                              onClick={() => act(() => api(
+                                `/api/soc/orchestration/recommendations/${rec.recommendation_id}/execute/`,
+                                { method: 'POST' }), 'Executed')}>execute</button>
+                    )}
+                  </div>
+                )
+              })}
             </div>
           </div>
         </div>

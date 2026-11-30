@@ -1735,6 +1735,156 @@ async def soc_copilot_feedback_summary(incident_id: Optional[str] = None,
         _soc_error(e)
 
 
+# ─── M43 — SOC investigation orchestration ───────────────────────────────────
+
+class OrchStartRequest(BaseModel):
+    workflow_id: str = "investigation_triage"
+    incident_id: Optional[str] = None
+    investigation_id: Optional[str] = None
+    client_request_id: Optional[str] = None
+
+
+class OrchWorkflowRequest(BaseModel):
+    workflow_id: str
+    definition: dict = {}
+
+
+class OrchDecideRequest(BaseModel):
+    approve: bool
+    note: str = ""
+
+
+@app.get("/api/soc/orchestration/workflows/")
+async def orch_workflows(actor: dict = Depends(_soc_actor)):
+    from soc_module import orchestration as orch
+    try:
+        return await orch.list_workflows(actor)
+    except Exception as e:
+        _soc_error(e)
+
+
+@app.post("/api/soc/orchestration/workflows/")
+async def orch_register_workflow(req: OrchWorkflowRequest,
+                                 actor: dict = Depends(_soc_actor)):
+    from soc_module import orchestration as orch
+    try:
+        return await orch.register_workflow(actor, req.workflow_id,
+                                            req.definition)
+    except Exception as e:
+        _soc_error(e)
+
+
+@app.post("/api/soc/orchestration/runs/")
+async def orch_start_run(req: OrchStartRequest,
+                         actor: dict = Depends(_soc_actor)):
+    from soc_module import orchestration as orch
+    try:
+        return await orch.start_run(actor, req.workflow_id,
+                                    req.incident_id,
+                                    req.investigation_id,
+                                    req.client_request_id)
+    except Exception as e:
+        _soc_error(e)
+
+
+@app.get("/api/soc/orchestration/runs/")
+async def orch_list_runs(incident_id: Optional[str] = None,
+                         status: Optional[str] = None,
+                         actor: dict = Depends(_soc_actor)):
+    from soc_module import orchestration as orch
+    try:
+        return await orch.list_runs(actor, incident_id, status)
+    except Exception as e:
+        _soc_error(e)
+
+
+@app.get("/api/soc/orchestration/runs/{run_id}/")
+async def orch_get_run(run_id: str, actor: dict = Depends(_soc_actor)):
+    from soc_module import orchestration as orch
+    try:
+        return await orch.get_run(actor, run_id)
+    except Exception as e:
+        _soc_error(e)
+
+
+@app.post("/api/soc/orchestration/runs/{run_id}/cancel/")
+async def orch_cancel_run(run_id: str, actor: dict = Depends(_soc_actor)):
+    from soc_module import orchestration as orch
+    try:
+        return await orch.cancel_run(actor, run_id)
+    except Exception as e:
+        _soc_error(e)
+
+
+@app.get("/api/soc/orchestration/runs/{run_id}/explain/")
+async def orch_explain_run(run_id: str, actor: dict = Depends(_soc_actor)):
+    from soc_module import orchestration as orch
+    try:
+        return await orch.explain_run(actor, run_id)
+    except Exception as e:
+        _soc_error(e)
+
+
+@app.get("/api/soc/orchestration/recommendations/")
+async def orch_recommendations(run_id: Optional[str] = None,
+                               status: Optional[str] = None,
+                               actor: dict = Depends(_soc_actor)):
+    from soc_module import orchestration as orch
+    try:
+        return await orch.list_recommendations(actor, run_id, status)
+    except Exception as e:
+        _soc_error(e)
+
+
+@app.post("/api/soc/orchestration/recommendations/{rec_id}/request-approval/")
+async def orch_request_approval(rec_id: str,
+                                actor: dict = Depends(_soc_actor)):
+    from soc_module import orchestration as orch
+    try:
+        return await orch.request_approval(actor, rec_id)
+    except Exception as e:
+        _soc_error(e)
+
+
+@app.post("/api/soc/orchestration/recommendations/{rec_id}/execute/")
+async def orch_execute(rec_id: str, actor: dict = Depends(_soc_actor)):
+    from soc_module import orchestration as orch
+    try:
+        return await orch.execute_recommendation(actor, rec_id)
+    except Exception as e:
+        _soc_error(e)
+
+
+@app.get("/api/soc/orchestration/approvals/")
+async def orch_approvals(status: Optional[str] = None,
+                         actor: dict = Depends(_soc_actor)):
+    from soc_module import orchestration as orch
+    try:
+        return await orch.list_approvals(actor, status)
+    except Exception as e:
+        _soc_error(e)
+
+
+@app.post("/api/soc/orchestration/approvals/{approval_id}/decide/")
+async def orch_decide(approval_id: str, req: OrchDecideRequest,
+                      actor: dict = Depends(_soc_actor)):
+    from soc_module import orchestration as orch
+    try:
+        return await orch.decide_approval(actor, approval_id, req.approve,
+                                          req.note)
+    except Exception as e:
+        _soc_error(e)
+
+
+@app.get("/api/soc/orchestration/executions/")
+async def orch_executions(actor: dict = Depends(_soc_actor)):
+    from soc_module import orchestration as orch
+    try:
+        return await orch.execution_history(actor)
+    except Exception as e:
+        _soc_error(e)
+
+
 # ─── M51 — Threat hunting & advanced search ─────────────────────────────────
 
 class HuntSearchRequest(BaseModel):
@@ -2430,6 +2580,312 @@ async def dashboard_export(range: str = "7d",
         _ent_error(e)
 
 
+# ─── M42 — Global Threat Intelligence Fusion ─────────────────────────────────
+
+@app.get("/api/intelligence/indicators/")
+async def intel_lookup(indicator_id: Optional[str] = None,
+                       type: Optional[str] = None,
+                       value: Optional[str] = None,
+                       limit: int = 50,
+                       ctx: dict = Depends(_ent_actor)):
+    from intelligence_module import fusion
+    try:
+        return await fusion.lookup(indicator_id=indicator_id,
+                                   indicator_type=type, value=value,
+                                   limit=limit)
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/intelligence/indicators/{indicator_id}/relationships/")
+async def intel_relationships(indicator_id: str,
+                              ctx: dict = Depends(_ent_actor)):
+    from intelligence_module import fusion
+    try:
+        return await fusion.relationships(indicator_id)
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/intelligence/indicators/{indicator_id}/provenance/")
+async def intel_provenance(indicator_id: str,
+                           ctx: dict = Depends(_ent_actor)):
+    from intelligence_module import fusion
+    try:
+        return await fusion.provenance(indicator_id)
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/intelligence/sources/")
+async def intel_sources(ctx: dict = Depends(_ent_actor)):
+    from intelligence_module import fusion
+    try:
+        return await fusion.source_reliability()
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/intelligence/ingestions/")
+async def intel_ingestions(ctx: dict = Depends(_ent_actor)):
+    from intelligence_module import fusion
+    try:
+        return await fusion.ingestion_summary()
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/intelligence/stale/")
+async def intel_stale(ctx: dict = Depends(_ent_actor)):
+    from intelligence_module import fusion
+    try:
+        return await fusion.stale_expired()
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.post("/api/intelligence/ingest/")
+async def intel_ingest(ctx: dict = Depends(_ent_actor)):
+    from intelligence_module import fusion
+    _comp_admin(ctx)  # ingestion mutates shared intel store — admin only
+    try:
+        return await fusion.run_ingestion()
+    except Exception as e:
+        _ent_error(e)
+
+
+# ─── M44 — Attack surface & digital risk intelligence ────────────────────────
+
+class AsWatchlistRequest(BaseModel):
+    brand: str
+    domains: list[str]
+    tokens: Optional[list[str]] = None
+
+
+class AsCandidateDecision(BaseModel):
+    decision: str
+    note: str = ""
+
+
+class AsJobRequest(BaseModel):
+    domain: str
+    interval_seconds: int = 3600
+
+
+@app.get("/api/attack-surface/watchlists/")
+async def as_watchlists(ctx: dict = Depends(_ent_actor)):
+    from attack_surface_module import service as asvc
+    try:
+        return await asvc.list_watchlists(ctx)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.post("/api/attack-surface/watchlists/")
+async def as_create_watchlist(req: AsWatchlistRequest,
+                              ctx: dict = Depends(_ent_actor)):
+    from attack_surface_module import service as asvc
+    from enterprise_module.context import require_org_role
+    try:
+        require_org_role(ctx, ("org_admin", "analyst"))
+        return await asvc.create_watchlist(ctx, req.brand, req.domains,
+                                           req.tokens)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.delete("/api/attack-surface/watchlists/{watchlist_id}/")
+async def as_delete_watchlist(watchlist_id: str,
+                              ctx: dict = Depends(_ent_actor)):
+    from attack_surface_module import service as asvc
+    try:
+        return await asvc.delete_watchlist(ctx, watchlist_id)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.post("/api/attack-surface/discover/")
+async def as_discover(ctx: dict = Depends(_ent_actor)):
+    from attack_surface_module import service as asvc
+    try:
+        return await asvc.discover(ctx)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/attack-surface/candidates/")
+async def as_candidates(status: Optional[str] = None,
+                        brand: Optional[str] = None,
+                        ctx: dict = Depends(_ent_actor)):
+    from attack_surface_module import service as asvc
+    try:
+        return await asvc.list_candidates(ctx, status, brand)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.post("/api/attack-surface/candidates/{candidate_id}/decide/")
+async def as_decide_candidate(candidate_id: str, req: AsCandidateDecision,
+                              ctx: dict = Depends(_ent_actor)):
+    from attack_surface_module import service as asvc
+    try:
+        return await asvc.decide_candidate(ctx, candidate_id, req.decision,
+                                           req.note)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/attack-surface/domains/{domain}/")
+async def as_domain(domain: str, ctx: dict = Depends(_ent_actor)):
+    from attack_surface_module import service as asvc
+    try:
+        return await asvc.evaluate_domain(ctx, domain)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/attack-surface/domains/{domain}/timeline/")
+async def as_timeline(domain: str, ctx: dict = Depends(_ent_actor)):
+    from attack_surface_module import service as asvc
+    try:
+        return await asvc.domain_timeline(ctx, domain)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/attack-surface/domains/{domain}/relations/")
+async def as_relations(domain: str, ctx: dict = Depends(_ent_actor)):
+    from attack_surface_module import service as asvc
+    try:
+        return await asvc.exposure_relations(ctx, domain)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/attack-surface/jobs/")
+async def as_jobs(ctx: dict = Depends(_ent_actor)):
+    from attack_surface_module import service as asvc
+    try:
+        return await asvc.list_jobs(ctx)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.post("/api/attack-surface/jobs/")
+async def as_create_job(req: AsJobRequest, ctx: dict = Depends(_ent_actor)):
+    from attack_surface_module import service as asvc
+    try:
+        return await asvc.create_job(ctx, req.domain, req.interval_seconds)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.delete("/api/attack-surface/jobs/{job_id}/")
+async def as_cancel_job(job_id: str, ctx: dict = Depends(_ent_actor)):
+    from attack_surface_module import service as asvc
+    try:
+        return await asvc.cancel_job(ctx, job_id)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.post("/api/attack-surface/jobs/run-due/")
+async def as_run_due(ctx: dict = Depends(_ent_actor)):
+    from attack_surface_module import service as asvc
+    try:
+        return await asvc.run_due_jobs(ctx)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/attack-surface/summary/")
+async def as_summary(ctx: dict = Depends(_ent_actor)):
+    from attack_surface_module import service as asvc
+    try:
+        return await asvc.summary(ctx)
+    except Exception as e:
+        _ent_error(e)
+
+
+
+# ─── M46 — Forensic reconstruction & attribution ─────────────────────────────
+
+class ForensicReportRequest(BaseModel):
+    domain: Optional[str] = None
+    incident_id: Optional[str] = None
+    campaign_id: Optional[str] = None
+    analyst_notes: str = ""
+
+
+@app.get("/api/forensics/timeline/")
+async def forensic_timeline(domain: Optional[str] = None,
+                            incident_id: Optional[str] = None,
+                            campaign_id: Optional[str] = None,
+                            hash: Optional[str] = None,
+                            limit: int = 500,
+                            ctx: dict = Depends(_ent_actor)):
+    from forensic_module import service as fsvc
+    try:
+        return await fsvc.build_timeline(ctx, domain=domain,
+                                         incident_id=incident_id,
+                                         campaign_id=campaign_id,
+                                         hash_value=hash, limit=limit)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/forensics/reconstruct/")
+async def forensic_reconstruct(domain: Optional[str] = None,
+                               campaign_id: Optional[str] = None,
+                               ctx: dict = Depends(_ent_actor)):
+    from forensic_module import service as fsvc
+    try:
+        return await fsvc.reconstruct_campaign(ctx, seed_domain=domain,
+                                               campaign_id=campaign_id)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.post("/api/forensics/report/")
+async def forensic_report(req: ForensicReportRequest,
+                          ctx: dict = Depends(_ent_actor)):
+    from forensic_module import service as fsvc
+    try:
+        return await fsvc.forensic_report(
+            ctx, domain=req.domain, incident_id=req.incident_id,
+            campaign_id=req.campaign_id, analyst_notes=req.analyst_notes)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/forensics/reports/{report_id}/")
+async def forensic_get_report(report_id: str,
+                              ctx: dict = Depends(_ent_actor)):
+    from forensic_module import service as fsvc
+    try:
+        return await fsvc.get_report(ctx, report_id)
+    except Exception as e:
+        _ent_error(e)
+
+
+@app.get("/api/forensics/reports/{report_id}/verify/")
+async def forensic_verify(report_id: str,
+                          ctx: dict = Depends(_ent_actor)):
+    from forensic_module import service as fsvc
+    try:
+        return await fsvc.verify_report(ctx, report_id)
+    except Exception as e:
+        _ent_error(e)
+
+
 # ─── M52 — Enterprise compliance & audit intelligence ────────────────────────
 
 class RetentionPolicyRequest(BaseModel):
@@ -2665,6 +3121,38 @@ async def investigation_submit(
         else:
             # url / text → ensemble pipeline (same as /api/analyze-ensemble/)
             if not url:
+                # M45: SMS/message text may carry embedded URLs — extract
+                # and analyze each through the SAME ensemble pipeline.
+                if resolved_kind == "text" and text:
+                    from investigation_module import intake as intake_mod
+                    ext = intake_mod.extract_message_urls(text)
+                    if not ext["urls"]:
+                        raise HTTPException(
+                            status_code=400,
+                            detail="text contains no extractable URLs")
+                    investigations = []
+                    any_dup = False
+                    for i, u in enumerate(ext["urls"]):
+                        _validate_url_syntax(u)
+                        res = await analyze_ensemble(url=u, text=None,
+                                                     image=None)
+                        rec = await inv_svc.record_investigation(
+                            ctx, "url", res, target=u, client=client,
+                            client_request_id=(
+                                f"{client_request_id}:{i}"
+                                if client_request_id else None),
+                            intake=intake_mod.envelope(
+                                client, "sms_message",
+                                client_request_id, u, ext))
+                        investigations.append(
+                            {**rec["investigation"], "report": res})
+                        any_dup = any_dup or rec["duplicate"]
+                    return {"investigations": investigations,
+                            "extraction": {k: ext[k] for k in (
+                                "total_found", "obfuscation_flags",
+                                "suspicious_language", "shorteners",
+                                "truncated", "snippet")},
+                            "duplicate": any_dup}
                 raise HTTPException(status_code=400,
                                     detail="url is required for url/text submissions")
             _validate_url_syntax(url)
@@ -2678,11 +3166,14 @@ async def investigation_submit(
     except Exception as e:
         raise _internal_error(e)
 
+    from investigation_module import intake as intake_mod
     try:
         rec = await inv_svc.record_investigation(
             ctx, resolved_kind, result,
             target=target, filename=filename, client=client,
-            client_request_id=client_request_id)
+            client_request_id=client_request_id,
+            intake=intake_mod.envelope(client, resolved_kind,
+                                       client_request_id, target))
     except Exception as e:
         raise _internal_error(e)
 

@@ -45,6 +45,27 @@ type Overview = {
   }
 }
 
+type IntelSources = {
+  sources?: Record<string, {
+    runs?: number; received?: number; accepted?: number; invalid?: number
+    invalid_ratio?: number; duplicate_ratio?: number
+    feed_status?: string; freshness?: string
+    entries_indexed?: number | null; last_success?: number | null
+    analyst_confirmed_outcomes?: string; label?: string; note?: string
+  }>
+}
+type AttackSurface = {
+  watchlists?: number; brands?: string[]
+  candidates?: { total?: number; by_status?: Record<string, number>;
+    by_brand?: Record<string, number>; stale_count?: number }
+  jobs?: { total?: number; active?: number }; scope?: string; note?: string
+}
+
+type IntelSummary = {
+  indicators_indexed?: number; by_type?: Record<string, number>
+  ingestion_runs?: number; scope?: string; schema_version?: string
+}
+
 const RANGES = ['24h', '7d', '30d'] as const
 
 function BarRow({ label, value, max }: { label: string; value: number; max: number }) {
@@ -86,6 +107,8 @@ export default function GlobalDashboard() {
   const [authError, setAuthError] = useState<string | null>(null)
   const [range, setRange] = useState<string>('7d')
   const [data, setData] = useState<Overview | null>(null)
+  const [intel, setIntel] = useState<{ sources?: IntelSources; summary?: IntelSummary } | null>(null)
+  const [surface, setSurface] = useState<AttackSurface | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -113,9 +136,21 @@ export default function GlobalDashboard() {
   const load = useCallback(async () => {
     if (!token) return
     setLoading(true); setError(null)
-    try { setData(await api(`/api/dashboard/overview/?range=${range}`)) }
-    catch (e) { setError(e instanceof Error ? e.message : 'Load failed'); setData(null) }
-    finally { setLoading(false) }
+    try {
+      const [ov, src, sum, surf] = await Promise.allSettled([
+        api(`/api/dashboard/overview/?range=${range}`),
+        api('/api/intelligence/sources/'),
+        api('/api/intelligence/ingestions/'),
+        api('/api/attack-surface/summary/'),
+      ])
+      if (ov.status === 'fulfilled') setData(ov.value)
+      else { setError(ov.reason instanceof Error ? ov.reason.message : 'Load failed'); setData(null) }
+      setIntel({
+        sources: src.status === 'fulfilled' ? src.value : undefined,
+        summary: sum.status === 'fulfilled' ? sum.value : undefined,
+      })
+      setSurface(surf.status === 'fulfilled' ? surf.value : null)
+    } finally { setLoading(false) }
   }, [api, token, range])
 
   useEffect(() => { void load() }, [load])
@@ -288,6 +323,63 @@ export default function GlobalDashboard() {
               </p>
             )}
             {feeds?.caveat && <p className="soc-muted">{feeds.caveat}</p>}
+          </Section>
+
+          {/* M42 — Intelligence fusion */}
+          <Section title="Intelligence fusion"
+                   unavailable={!intel?.summary && !intel?.sources ? 'fusion endpoints unavailable' : undefined}>
+            {intel?.summary && (
+              <p className="soc-muted">
+                {intel.summary.indicators_indexed ?? 0} normalized indicators ·{' '}
+                {intel.summary.ingestion_runs ?? 0} ingestion runs · scope {intel.summary.scope}
+              </p>
+            )}
+            {intel?.summary?.by_type && (
+              <CountMap title="Indicators by type"
+                        data={intel.summary.by_type as Record<string, number>} />
+            )}
+            {intel?.sources?.sources && (
+              <div className="dash-block">
+                <h4>Source reliability (ingestion stats — not accuracy)</h4>
+                <ul>
+                  {Object.entries(intel.sources.sources).map(([name, s]) => (
+                    <li key={name}>
+                      <strong>{name}</strong> — {s.label || 'unknown'} ·{' '}
+                      {s.feed_status || `${s.accepted ?? 0}/${s.received ?? 0} accepted`}
+                      {s.freshness ? ` · ${s.freshness}` : ''}
+                      {s.invalid_ratio ? ` · ${(s.invalid_ratio * 100).toFixed(1)}% invalid` : ''}
+                      {s.entries_indexed != null ? ` · ${s.entries_indexed} indexed` : ''}
+                    </li>
+                  ))}
+                </ul>
+                {Object.values(intel.sources.sources)[0]?.note && (
+                  <p className="soc-muted">{Object.values(intel.sources.sources)[0].note}</p>
+                )}
+              </div>
+            )}
+          </Section>
+
+          {/* M44 — Attack surface */}
+          <Section title="Attack surface (passive)"
+                   unavailable={!surface ? 'attack-surface endpoints unavailable' : undefined}>
+            {surface && (
+              <>
+                <p className="soc-muted">
+                  {surface.watchlists ?? 0} watchlists · brands:{' '}
+                  {(surface.brands || []).join(', ') || '—'} ·{' '}
+                  {surface.jobs?.active ?? 0}/{surface.jobs?.total ?? 0} jobs active
+                </p>
+                <p>
+                  <strong>{surface.candidates?.total ?? 0}</strong> brand candidates
+                  {surface.candidates?.stale_count ? ` · ${surface.candidates.stale_count} stale` : ''}
+                </p>
+                {surface.candidates?.by_status && (
+                  <CountMap title="Candidates by status"
+                            data={surface.candidates.by_status as Record<string, number>} />
+                )}
+                {surface.note && <p className="soc-muted">{surface.note}</p>}
+              </>
+            )}
           </Section>
         </div>
       )}
