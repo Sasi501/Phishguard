@@ -1,0 +1,11 @@
+title = "phishguard gitleaks config"
+
+# Extend the default ruleset; only add targeted allowances.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Placeholder values in env templates — real secrets live in gitignored .env files"
+paths = [
+  '''\.env\.example$''',
+]

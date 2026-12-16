@@ -29,8 +29,12 @@ jobs:
       version: ${{ steps.v.outputs.version }}
     steps:
       - id: v
+        env:
+          IMAGE_TAG: ${{ inputs.image_tag }}
         run: |
-          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+          if [ -n "$IMAGE_TAG" ]; then
+            V="$IMAGE_TAG"
+          elif [[ "${{ github.ref_type }}" == "tag" ]]; then
             V="${GITHUB_REF_NAME#v}"
           elif [[ "${{ github.ref_name }}" == "main" ]]; then
             V="main-${GITHUB_SHA::7}"
@@ -39,7 +43,6 @@ jobs:
           else
             V="ci-${GITHUB_SHA::7}"
           fi
-          V="${{ inputs.image_tag || V }}"
           echo "version=$V" >> "$GITHUB_OUTPUT"
           echo "### Image version: \`$V\`" >> "$GITHUB_STEP_SUMMARY"
 
