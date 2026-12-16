@@ -93,13 +93,20 @@ def test_ns_churn_detected():
 # ── Certificates ────────────────────────────────────────────────────────────
 
 def _tls_report(**kw):
+    # OCI16 — not_before must be relative to now: a hardcoded date ages past
+    # NEW_CERT_DAYS (14d) and the cert_newly_issued assertion becomes a
+    # time-bomb failure. Issue "5 days ago" so the finding always fires.
+    from datetime import datetime, timedelta, timezone
+    nb = datetime.now(timezone.utc) - timedelta(days=5)
+    na = nb + timedelta(days=90)
+    fmt = "%b %d %H:%M:%S %Y GMT"
     r = _report()
     r["tls"] = {
         "state": CONFIRMED,
         "certificate_fingerprint": "ab" * 32,
         "issuer": "Let's Encrypt", "subject_cn": "evil.example",
-        "not_before": "Nov 20 00:00:00 2026 GMT",
-        "not_after": "Feb 18 00:00:00 2027 GMT",
+        "not_before": nb.strftime(fmt),
+        "not_after": na.strftime(fmt),
         "san_count": 3, "tls_version": "TLSv1.3",
     }
     r["tls"].update(kw)
