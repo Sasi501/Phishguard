@@ -101,6 +101,30 @@ jobs:
       - run: npm ci
       - run: npm test
 
+  docker-env:
+    name: Container runtime verification (${{ matrix.arch }})
+    # OCI16 — local host has no container runtime, so the executable
+    # environment is verified on GitHub-hosted runners instead: native
+    # ARM64 (ubuntu-24.04-arm, same as image builds) plus amd64.
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.arch }}
+    steps:
+      - name: Docker daemon connectivity
+        run: |
+          docker version
+          docker info --format 'ServerVersion={{.ServerVersion}} Driver={{.Driver}} Arch={{.Architecture}} OSType={{.OSType}} CPUs={{.NCPU}} Mem={{.MemTotal}}'
+      - name: Compose + Buildx
+        run: |
+          docker compose version
+          docker buildx version
+      - name: Test container execution
+        run: |
+          docker run --rm alpine:3.20 uname -m
+          docker run --rm hello-world | grep -i "Hello from Docker"
+
   secret-scan:
     name: Secret scanning (gitleaks)
     runs-on: ubuntu-latest
