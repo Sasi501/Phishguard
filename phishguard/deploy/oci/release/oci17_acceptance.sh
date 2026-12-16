@@ -30,6 +30,11 @@ cd "$OCI_DIR"
 
 # ── 1. Environment ────────────────────────────────────────────────────
 step "1. Compose environment"
+{
+  docker version --format 'server={{.Server.Version}}' 2>/dev/null || docker version
+  docker compose version
+  docker buildx version 2>/dev/null || true
+} | tee "$EVID/tool-versions.txt"
 if [ ! -f .env ]; then
   echo "generating ephemeral .env (CI/test only — never commit)"
   cat > .env <<EOF
@@ -67,26 +72,99 @@ if [ -n "${MODELS_ARTIFACT_TOKEN:-}" ]; then
   echo "models_token secret file prepared (content not logged)"
 fi
 
+# OCI17.2 — buildx >=0.37.2 enforces bake filesystem entitlements
+# (GHSA-gwr2-q96m-6682): compose delegates `build`/`up` image builds to
+# `docker buildx bake --progress=rawjson`, which now requires an explicit
+# fs.read grant for every local file outside the build context — including
+# the chmod-600 MODELS_TOKEN_FILE that compose generates under $TMPDIR.
+# Result on the ARM64 runner: "additional privileges requested:
+# --allow=fs.read=/tmp/tmp.XXXX" and a vacuous 0.3s "successful" build.
+#
+# Fix, scoped to this script's environment only:
+#   COMPOSE_BAKE=false                  — opt out of bake delegation where
+#                                         the compose version honours it
+#                                         (v2.37+); legacy builder path
+#                                         passes secrets via the buildkit
+#                                         session and needs no fs grant.
+#   BUILDX_BAKE_ENTITLEMENTS_FS=0       — where bake is still used, disable
+#                                         ONLY the fs.read/fs.write consent
+#                                         check (the upstream-documented
+#                                         workaround, docker/compose#14285).
+# Neither weakens secret isolation: the token is still delivered through
+# the BuildKit `secrets:` mount, never into args/env/layers/logs, and SHA-256
+# verification still happens inside fetch_models.py at build time.
+export COMPOSE_BAKE=false
+export BUILDX_BAKE_ENTITLEMENTS_FS=0
+
+# Redact known secret values from anything we print or store as evidence.
+sanitize_stream() {
+  local out
+  out=$(cat)
+  local v
+  for v in "${MODELS_ARTIFACT_TOKEN:-}" "${MONGO_ROOT_PASSWORD:-}" \
+           "${MONGO_APP_PASSWORD:-}" "${APP_SECRET_KEY:-}" \
+           "${ADMIN_API_KEY:-}"; do
+    [ -n "$v" ] && out=${out//"$v"/"***REDACTED***"}
+  done
+  printf '%s\n' "$out"
+}
+
+# Capture build/container/health state + sanitized logs on failure so a
+# broken run produces actionable evidence instead of a bare health timeout.
+diagnose() {
+  local label="$1" out="$EVID/diagnostics-${label// /_}.log"
+  {
+    echo "=== $(date -Is) OCI17 diagnostics: $label ==="
+    echo "--- tool versions ---"; cat "$EVID/tool-versions.txt" 2>/dev/null || true
+    echo "--- compose ps -a ---"; docker compose ps -a || true
+    echo "--- compose images ---"; docker compose images || true
+    echo "--- backend container state ---"
+    local cid; cid=$(docker compose ps -aq backend 2>/dev/null | head -1)
+    [ -n "$cid" ] && docker inspect "$cid" \
+      --format 'status={{.State.Status}} exit={{.State.ExitCode}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} started={{.State.StartedAt}} finished={{.State.FinishedAt}}' || true
+    for svc in mongo backend frontend; do
+      echo "--- logs: $svc (tail 200, sanitized) ---"
+      docker compose logs --tail=200 "$svc" 2>&1 | sanitize_stream || true
+    done
+  } > "$out" 2>&1
+  echo "diagnostics written: $out" >&2
+  tail -40 "$out" >&2 || true
+}
+
 # ── 2. Compose config validation ──────────────────────────────────────
 step "2. docker compose config validation"
-docker compose config -q && echo "compose config OK" | tee "$EVID/compose-config.txt"
+docker compose config -q || fail "docker compose config invalid"
+echo "compose config OK" | tee "$EVID/compose-config.txt"
 docker compose config --services | tee "$EVID/compose-services.txt"
 
 # ── 3. Build (timed, native arch) ─────────────────────────────────────
 step "3. Image build ($(uname -m))"
 ARCH="$(uname -m)"
-{
-  echo "build_start=$(date -Is) arch=$ARCH"
-  time docker compose build
-  echo "build_end=$(date -Is)"
-} > "$EVID/build.log" 2>&1 || { tail -50 "$EVID/build.log"; fail "compose build failed"; }
-tail -15 "$EVID/build.log"
+BUILD_LOG="$EVID/build.log"
+echo "build_start=$(date -Is) arch=$ARCH compose_bake=${COMPOSE_BAKE:-unset} bake_fs_entitlements=${BUILDX_BAKE_ENTITLEMENTS_FS:-unset}" > "$BUILD_LOG"
+# OCI17.2 — the build command must be the LAST command whose status the
+# group returns. Previously a trailing `echo build_end` masked a failed
+# build (group exit = echo's 0) and the script polled health for 15 min.
+{ time docker compose build; } >>"$BUILD_LOG" 2>&1
+BUILD_RC=$?
+echo "build_end=$(date -Is) rc=$BUILD_RC" >> "$BUILD_LOG"
+if [ "$BUILD_RC" -ne 0 ]; then
+  tail -60 "$BUILD_LOG"
+  diagnose "build-failure"
+  fail "compose build failed (rc=$BUILD_RC) — see $BUILD_LOG and diagnostics-build-failure.log"
+fi
+tail -15 "$BUILD_LOG"
 docker images --format '{{.Repository}}:{{.Tag}} {{.Size}}' | tee "$EVID/image-sizes.txt"
 
 # ── 4. Stack up + readiness ───────────────────────────────────────────
 step "4. Stack startup"
 UP_START=$(date +%s)
-docker compose up -d | tee "$EVID/compose-up.log"
+# pipefail is set: a failed `up` propagates through tee — abort immediately
+# instead of polling a stack that was never created.
+if ! docker compose up -d 2>&1 | tee "$EVID/compose-up.log"; then
+  diagnose "up-failure"
+  fail "docker compose up -d failed — see diagnostics-up-failure.log"
+fi
 
 wait_http() { # url, timeout_s, label
   local url="$1" limit="$2" label="$3" i
@@ -104,10 +182,11 @@ wait_http() { # url, timeout_s, label
 }
 READY_T0=$(date +%s)
 wait_http "http://127.0.0.1:8080/api/health/" 180 "backend" \
-  || { docker compose logs --tail=100 backend | tee "$EVID/backend-boot-fail.log"; fail "backend never became healthy"; }
+  || { diagnose "backend-not-ready"; fail "backend never became healthy — see diagnostics-backend-not-ready.log"; }
 NOW_S=$(date +%s); UP_SECS=$(( NOW_S - UP_START ))
 echo "stack_up_seconds=$UP_SECS" | tee "$EVID/startup-time.txt"
-wait_http "http://127.0.0.1:8080/" 24 "frontend" || fail "frontend not serving"
+wait_http "http://127.0.0.1:8080/" 24 "frontend" \
+  || { diagnose "frontend-not-ready"; fail "frontend not serving — see diagnostics-frontend-not-ready.log"; }
 docker compose ps | tee "$EVID/compose-ps.txt"
 
 # ── 5. Functional acceptance ──────────────────────────────────────────
@@ -153,7 +232,7 @@ print(f'models verified in-image: {ok}, mismatched: {bad}, absent: {missing}')
 
 # ── 7. Reliability ────────────────────────────────────────────────────
 step "7a. Backend restart"
-docker compose restart backend >/dev/null
+docker compose restart backend >/dev/null || { diagnose "restart-backend-failure"; fail "backend restart failed"; }
 READY_T0=$(date +%s)
 wait_http "http://127.0.0.1:8080/api/health/" 60 "backend-after-restart" \
   || fail "backend did not recover after restart"
@@ -167,7 +246,7 @@ curl -fsS --max-time 30 -X POST http://127.0.0.1:8080/api/register/ \
   -H 'Content-Type: application/json' \
   -d "{\"username\":\"$PUSER\",\"password\":\"$PUSER_PW\"}" \
   > "$EVID/persist-user-seed.json" || fail "could not seed persistence user"
-docker compose restart mongo >/dev/null
+docker compose restart mongo >/dev/null || { diagnose "restart-mongo-failure"; fail "mongo restart failed"; }
 READY_T0=$(date +%s)
 i=0
 until docker exec "$(docker compose ps -q mongo)" mongosh --quiet \
@@ -195,10 +274,10 @@ docker compose stop backend >/dev/null
 EXIT_CODE=$(docker inspect -f '{{.State.ExitCode}}' \
   "$(docker compose ps -aq backend | head -1)" 2>/dev/null || echo "?")
 echo "backend_exit_code=$EXIT_CODE" | tee "$EVID/graceful-shutdown.txt"
-docker compose up -d backend >/dev/null
+docker compose up -d backend >/dev/null || { diagnose "up-backend-failure"; fail "backend up -d failed after stop"; }
 READY_T0=$(date +%s)
 wait_http "http://127.0.0.1:8080/api/health/" 120 "backend-after-stop" \
-  || fail "backend did not come back after stop/start"
+  || { diagnose "backend-not-ready-after-stop"; fail "backend did not come back after stop/start"; }
 
 step "7d. Backup + isolated restore"
 # mongodump inside mongo container → gzip archive on host
