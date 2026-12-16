@@ -24,6 +24,7 @@ import os
 import sys
 import tarfile
 import urllib.request
+import urllib.error
 
 BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
 # Canonical copy lives inside the backend build context so Docker builds can
@@ -77,21 +78,85 @@ def verify_tree(manifest):
     return bad
 
 
+def _auth_headers():
+    """OCI17.1 — authenticated artifact download.
+
+    The token is NEVER taken from an env var or ARG (those persist in image
+    config/layers/logs). It is read from a file whose path comes from
+    MODELS_ARTIFACT_TOKEN_FILE — inside Docker builds this is a BuildKit
+    secret mount (/run/secrets/models_token); locally it can be any
+    protected file. Missing/empty file simply means anonymous download.
+    """
+    # Exactly "application/octet-stream": GitHub's release-asset API only
+    # issues the 302→binary redirect for this precise Accept value; adding
+    # "*/*" makes it return 200 JSON metadata instead (OCI17.1 — the
+    # sha256 check correctly failed closed on that response).
+    headers = {"Accept": "application/octet-stream"}
+    token_file = os.environ.get("MODELS_ARTIFACT_TOKEN_FILE")
+    if token_file:
+        try:
+            with open(token_file, "r", encoding="utf-8") as f:
+                token = f.read().strip()
+        except OSError:
+            token = ""
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+    return headers
+
+
+class _NoAuthRedirect(urllib.request.HTTPRedirectHandler):
+    """Strip Authorization when a redirect crosses hosts — artifact CDNs
+    (e.g. release-assets.githubusercontent.com) must never see the token."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None:
+            from urllib.parse import urlsplit
+            if urlsplit(new.full_url).netloc != urlsplit(req.full_url).netloc:
+                new.headers.pop("Authorization", None)
+                new.unredirected_hdrs.pop("Authorization", None)
+        return new
+
+
+def _opener():
+    return urllib.request.build_opener(_NoAuthRedirect)
+
+
 def fetch_artifact(missing):
     url = os.environ.get("MODELS_ARTIFACT_URL")
     expected = os.environ.get("MODELS_ARTIFACT_SHA256")
     if not url or not expected:
         return False
-    print(f"[fetch_models] downloading artifact {url}")
-    with urllib.request.urlopen(url, timeout=300) as r:
-        blob = r.read()
+    # Never log credentials — print only the scheme+host, not query/path
+    # tokens some hosts embed in URLs.
+    from urllib.parse import urlsplit
+    safe_url = f"{urlsplit(url).scheme}://{urlsplit(url).netloc}/…"
+    print(f"[fetch_models] downloading artifact {safe_url}")
+    req = urllib.request.Request(url, headers=_auth_headers())
+    try:
+        with _opener().open(req, timeout=300) as r:
+            blob = r.read()
+    except urllib.error.HTTPError as e:
+        print(f"[fetch_models] artifact download failed: HTTP {e.code} "
+              f"(check MODELS_ARTIFACT_TOKEN / repo permissions)",
+              file=sys.stderr)
+        sys.exit(10)
     digest = hashlib.sha256(blob).hexdigest()
     if digest != expected.lower():
         print(f"[fetch_models] artifact sha256 mismatch: {digest} != {expected}", file=sys.stderr)
         sys.exit(3)
+    wanted = {m["path"] for m in missing}  # repo-relative "backend/..." paths
+    extracted = 0
     with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as tf:
         for member in tf.getmembers():
             if not member.isfile():
+                continue
+            # OCI17.1 — extract ONLY artifacts that are actually missing.
+            # Tracked files (e.g. ml/models/metrics.json) are already
+            # hash-verified by missing_entries(); re-extracting them could
+            # overwrite good LF bytes with CRLF working-tree bytes and
+            # fail verification for a purely cosmetic reason.
+            if member.name not in wanted:
                 continue
             # tarball paths are "backend/..." to mirror manifest layout
             rel = member.name
@@ -113,7 +178,8 @@ def fetch_artifact(missing):
             src = tf.extractfile(member)
             with open(target, "wb") as out:
                 out.write(src.read())
-    print("[fetch_models] artifact extracted and verified")
+            extracted += 1
+    print(f"[fetch_models] artifact extracted ({extracted} files) and verified")
     return True
 
 

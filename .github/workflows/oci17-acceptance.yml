@@ -24,6 +24,7 @@ jobs:
     env:
       MODELS_ARTIFACT_URL: ${{ secrets.MODELS_ARTIFACT_URL }}
       MODELS_ARTIFACT_SHA256: ${{ secrets.MODELS_ARTIFACT_SHA256 }}
+      MODELS_ARTIFACT_TOKEN: ${{ secrets.MODELS_ARTIFACT_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

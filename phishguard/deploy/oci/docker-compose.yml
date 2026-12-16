@@ -47,6 +47,12 @@ services:
       args:
         MODELS_ARTIFACT_URL: ${MODELS_ARTIFACT_URL:-}
         MODELS_ARTIFACT_SHA256: ${MODELS_ARTIFACT_SHA256:-}
+      # OCI17.1 — authenticated artifact download via BuildKit secret mount.
+      # MODELS_TOKEN_FILE points at a chmod-600 temp file containing the
+      # read-only token; /dev/null default = anonymous (public artifacts).
+      # The token never appears in args, env, layers or build logs.
+      secrets:
+        - models_token
     image: ${BACKEND_IMAGE:-phishguard-backend:oci03}
     restart: unless-stopped
     env_file: .env
@@ -154,6 +160,10 @@ services:
       resources:
         limits: { memory: 256M, cpus: "0.5" }
     security_opt: [no-new-privileges:true]
+
+secrets:
+  models_token:
+    file: ${MODELS_TOKEN_FILE:-/dev/null}
 
 networks:
   internal:

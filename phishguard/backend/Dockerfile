@@ -1,6 +1,8 @@
 # PhishGuard backend — Linux image (x86_64 & ARM64/aarch64).
 # Python 3.13 matches requirements-lock.txt provenance (lock generated on cp313).
 # All locked deps publish manylinux aarch64 wheels (see OCI02 report).
+# syntax directive: enables BuildKit secret mounts with required=false.
+# syntax=docker/dockerfile:1
 FROM python:3.13-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -31,7 +33,13 @@ ARG MODELS_ARTIFACT_URL=""
 ARG MODELS_ARTIFACT_SHA256=""
 ENV MODELS_ARTIFACT_URL=${MODELS_ARTIFACT_URL} \
     MODELS_ARTIFACT_SHA256=${MODELS_ARTIFACT_SHA256}
-RUN python fetch_models.py
+# OCI17.1 — the download token arrives ONLY as a BuildKit secret mount at
+# /run/secrets/models_token. It is never an ARG/ENV, so it cannot persist
+# in image config, layers or build logs. MODELS_ARTIFACT_TOKEN_FILE is a
+# path (not a secret) and is scoped to this RUN only.
+RUN --mount=type=secret,id=models_token,required=false \
+    MODELS_ARTIFACT_TOKEN_FILE=/run/secrets/models_token \
+    python fetch_models.py
 
 RUN useradd --system --uid 10001 --create-home appuser \
     && chown -R appuser:appuser /app

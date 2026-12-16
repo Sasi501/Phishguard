@@ -50,6 +50,23 @@ chmod 600 .env
 # shellcheck disable=SC1091
 set -a; . ./.env; set +a
 
+# OCI17.1 — private artifact token: materialize the CI secret into a
+# chmod-600 temp file for the BuildKit secret mount. The token is never
+# written to .env, image config, logs or GITHUB_ENV.
+TOKEN_FILE=""
+cleanup() {
+  [ -n "$TOKEN_FILE" ] && rm -f "$TOKEN_FILE"
+  [ "$KEEP" != "1" ] && docker compose down -v >/dev/null 2>&1
+}
+trap cleanup EXIT
+if [ -n "${MODELS_ARTIFACT_TOKEN:-}" ]; then
+  TOKEN_FILE=$(mktemp)
+  chmod 600 "$TOKEN_FILE"
+  printf '%s' "$MODELS_ARTIFACT_TOKEN" > "$TOKEN_FILE"
+  export MODELS_TOKEN_FILE="$TOKEN_FILE"
+  echo "models_token secret file prepared (content not logged)"
+fi
+
 # ── 2. Compose config validation ──────────────────────────────────────
 step "2. docker compose config validation"
 docker compose config -q && echo "compose config OK" | tee "$EVID/compose-config.txt"
@@ -214,9 +231,6 @@ echo "phase1_checks_rc=$PHASE1_RC" | tee "$EVID/verdict.txt"
 echo "stack_up_seconds=$UP_SECS arch=$ARCH" | tee -a "$EVID/verdict.txt"
 ls -la "$EVID" | tee -a "$EVID/verdict.txt"
 
-if [ "$KEEP" != "1" ]; then
-  step "Teardown"
-  docker compose down -v >/dev/null 2>&1 && echo "stack torn down (volumes removed)"
-fi
 echo "evidence dir: $EVID"
+# teardown + token-file cleanup handled by EXIT trap
 exit "$PHASE1_RC"

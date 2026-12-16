@@ -79,13 +79,20 @@ jobs:
         with:
           context: phishguard/backend
           platforms: linux/${{ matrix.arch }}
-          push: true
+          # OCI17.1 — images contain PRIVATE fine-tuned weights. GHCR packages
+          # on a public repo are public, so pushing is OPT-IN only via the
+          # PUBLISH_IMAGES repository variable (and even then requires a
+          # private registry/repo decision — see OCI17.1 report).
+          push: ${{ vars.PUBLISH_IMAGES == 'true' }}
           tags: |
             ${{ needs.resolve-version.outputs.backend_img }}:${{ needs.resolve-version.outputs.version }}-${{ matrix.arch }}
             ${{ needs.resolve-version.outputs.backend_img }}:latest-${{ matrix.arch }}
           build-args: |
             MODELS_ARTIFACT_URL=${{ secrets.MODELS_ARTIFACT_URL }}
             MODELS_ARTIFACT_SHA256=${{ secrets.MODELS_ARTIFACT_SHA256 }}
+          # Token goes through a BuildKit secret mount only — never ARG/ENV.
+          secrets: |
+            models_token=${{ secrets.MODELS_ARTIFACT_TOKEN }}
           cache-from: type=gha,scope=backend-${{ matrix.arch }}
           cache-to: type=gha,scope=backend-${{ matrix.arch }},mode=max
       - name: Export digest
@@ -124,7 +131,7 @@ jobs:
         with:
           context: phishguard/frontend
           platforms: linux/${{ matrix.arch }}
-          push: true
+          push: ${{ vars.PUBLISH_IMAGES == 'true' }}
           tags: |
             ${{ needs.resolve-version.outputs.frontend_img }}:${{ needs.resolve-version.outputs.version }}-${{ matrix.arch }}
             ${{ needs.resolve-version.outputs.frontend_img }}:latest-${{ matrix.arch }}
@@ -140,6 +147,8 @@ jobs:
 
   merge-manifest:
     needs: [resolve-version, build-backend, build-frontend]
+    # Only meaningful when images were actually pushed (PUBLISH_IMAGES=true).
+    if: vars.PUBLISH_IMAGES == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -188,7 +197,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   scan-and-smoke:
-    needs: [resolve-version, merge-manifest]
+    needs: [resolve-version]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -196,21 +205,36 @@ jobs:
       security-events: write
     steps:
       - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Pull amd64 images for scanning/smoke
+      - name: Materialize models token for BuildKit secret mount
+        env:
+          MODELS_ARTIFACT_TOKEN: ${{ secrets.MODELS_ARTIFACT_TOKEN }}
         run: |
-          V="${{ needs.resolve-version.outputs.version }}"
-          docker pull "${{ needs.resolve-version.outputs.backend_img }}:${V}-amd64"
-          docker pull "${{ needs.resolve-version.outputs.frontend_img }}:${V}-amd64"
+          # Write the token to a 600-perm temp file; docker build consumes it
+          # via --secret id=models_token,src=... It never touches ARG/ENV,
+          # image layers or logs. /dev/null fallback = anonymous download.
+          if [ -n "${MODELS_ARTIFACT_TOKEN:-}" ]; then
+            umask 077
+            printf '%s' "$MODELS_ARTIFACT_TOKEN" > "$RUNNER_TEMP/models_token"
+            echo "TOKEN_FILE=$RUNNER_TEMP/models_token" >> "$GITHUB_ENV"
+          else
+            echo "TOKEN_FILE=/dev/null" >> "$GITHUB_ENV"
+          fi
+      - name: Build images locally (amd64) for scan/smoke
+        env:
+          MODELS_ARTIFACT_URL: ${{ secrets.MODELS_ARTIFACT_URL }}
+          MODELS_ARTIFACT_SHA256: ${{ secrets.MODELS_ARTIFACT_SHA256 }}
+        run: |
+          # OCI17.1 — scan/smoke always builds locally so verification does
+          # not depend on registry publish state (PUBLISH_IMAGES opt-in).
+          docker build -t phfg-backend:scan phishguard/backend \
+            --build-arg MODELS_ARTIFACT_URL="$MODELS_ARTIFACT_URL" \
+            --build-arg MODELS_ARTIFACT_SHA256="$MODELS_ARTIFACT_SHA256" \
+            --secret id=models_token,src="$TOKEN_FILE"
+          docker build -t phfg-frontend:scan phishguard/frontend
       - name: Trivy vulnerability scan (backend)
         uses: aquasecurity/trivy-action@0.28.0
         with:
-          image-ref: ${{ needs.resolve-version.outputs.backend_img }}:${{ needs.resolve-version.outputs.version }}-amd64
+          image-ref: phfg-backend:scan
           format: table
           exit-code: '1'
           severity: CRITICAL,HIGH
@@ -218,16 +242,14 @@ jobs:
       - name: Trivy vulnerability scan (frontend)
         uses: aquasecurity/trivy-action@0.28.0
         with:
-          image-ref: ${{ needs.resolve-version.outputs.frontend_img }}:${{ needs.resolve-version.outputs.version }}-amd64
+          image-ref: phfg-frontend:scan
           format: table
           exit-code: '1'
           severity: CRITICAL,HIGH
           ignore-unfixed: true
       - name: Smoke test backend image (amd64)
         run: |
-          V="${{ needs.resolve-version.outputs.version }}"
-          docker run -d --name pg-smoke -p 18000:8000 \
-            "${{ needs.resolve-version.outputs.backend_img }}:${V}-amd64"
+          docker run -d --name pg-smoke -p 18000:8000 phfg-backend:scan
           for i in $(seq 1 60); do
             if curl -fsS --max-time 5 http://127.0.0.1:18000/api/health/ > /tmp/health.json 2>/dev/null; then break; fi
             sleep 5
