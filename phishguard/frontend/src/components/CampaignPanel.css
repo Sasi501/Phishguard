@@ -204,3 +204,9 @@
   font-size: 0.78rem;
   opacity: 0.85;
 }
+
+/* M70 — small-viewport fixes */
+@media (max-width: 480px) {
+  .campaign-panel__check { flex-direction: column; }
+  .campaign-panel__check input, .campaign-panel__check button { width: 100%; }
+}

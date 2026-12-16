@@ -256,7 +256,10 @@ export function extractFeatureMap(url) {
   const raw = String(url).trim();
   const scheme = parts.scheme;
   const hostname = parts.netloc.toLowerCase();
-  const path = parts.path;
+  // Canonicalise empty path to "/" — mirrors the Python extractor fix for
+  // the bare-domain out-of-distribution defect (M41 R1 / OCI12). Without
+  // this the ONNX model scores bare domains ~0.98 phishing.
+  const path = parts.path || "/";
   const query = parts.query;
   const urlLower = raw.toLowerCase();
   const pathAndHost = scheme + "://" + hostname + path;

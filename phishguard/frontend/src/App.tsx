@@ -96,6 +96,36 @@ function App() {
     setShowScanner(false)
     setActiveEntry(null)
     analysis.reset()
+    // Close any open workspace panel so Command Center is the sole view.
+    ;[setShowRegistry, setShowHITL, setShowEvaluation, setShowAnalytics,
+      setShowCampaigns, setShowPhaseII, setShowGraph, setShowIntel, setShowEmail,
+      setShowSoc, setShowInvestigations, setShowHunt, setShowCompliance,
+      setShowEarlyWarn, setShowDashboard].forEach(set => set(false))
+  }
+
+  // Panels are mutually exclusive — opening one closes the others so the
+  // workspace shows a single focused screen instead of stacking modules.
+  const panels = {
+    registry: { open: showRegistry, set: setShowRegistry },
+    hitl: { open: showHITL, set: setShowHITL },
+    evaluation: { open: showEvaluation, set: setShowEvaluation },
+    analytics: { open: showAnalytics, set: setShowAnalytics },
+    campaigns: { open: showCampaigns, set: setShowCampaigns },
+    phaseII: { open: showPhaseII, set: setShowPhaseII },
+    graph: { open: showGraph, set: setShowGraph },
+    intel: { open: showIntel, set: setShowIntel },
+    email: { open: showEmail, set: setShowEmail },
+    soc: { open: showSoc, set: setShowSoc },
+    investigations: { open: showInvestigations, set: setShowInvestigations },
+    hunt: { open: showHunt, set: setShowHunt },
+    compliance: { open: showCompliance, set: setShowCompliance },
+    earlyWarn: { open: showEarlyWarn, set: setShowEarlyWarn },
+    dashboard: { open: showDashboard, set: setShowDashboard },
+  } as const
+  const togglePanel = (key: keyof typeof panels) => () => {
+    const willOpen = !panels[key].open
+    ;(Object.keys(panels) as (keyof typeof panels)[]).forEach(k => panels[k].set(false))
+    if (willOpen) panels[key].set(true)
   }
 
   return (
@@ -105,22 +135,22 @@ function App() {
         viewMode={viewMode}
         onViewModeChange={setViewMode}
         onHomeClick={handleBackToDashboard}
-        onToggleRegistry={() => setShowRegistry(s => !s)}
-        onToggleHITL={() => setShowHITL(s => !s)}
+        onToggleRegistry={togglePanel('registry')}
+        onToggleHITL={togglePanel('hitl')}
         onToggleSettings={() => setShowSettings(s => !s)}
-        onToggleEvaluation={() => setShowEvaluation(s => !s)}
-        onToggleAnalytics={() => setShowAnalytics(s => !s)}
-        onToggleCampaigns={() => setShowCampaigns(s => !s)}
-        onTogglePhaseII={() => setShowPhaseII(s => !s)}
-        onToggleGraph={() => setShowGraph(s => !s)}
-        onToggleIntel={() => setShowIntel(s => !s)}
-        onToggleEmail={() => setShowEmail(s => !s)}
-        onToggleSoc={() => setShowSoc(s => !s)}
-        onToggleInvestigations={() => setShowInvestigations(s => !s)}
-        onToggleHunt={() => setShowHunt(s => !s)}
-        onToggleCompliance={() => setShowCompliance(s => !s)}
-        onToggleEarlyWarn={() => setShowEarlyWarn(s => !s)}
-        onToggleDashboard={() => setShowDashboard(s => !s)}
+        onToggleEvaluation={togglePanel('evaluation')}
+        onToggleAnalytics={togglePanel('analytics')}
+        onToggleCampaigns={togglePanel('campaigns')}
+        onTogglePhaseII={togglePanel('phaseII')}
+        onToggleGraph={togglePanel('graph')}
+        onToggleIntel={togglePanel('intel')}
+        onToggleEmail={togglePanel('email')}
+        onToggleSoc={togglePanel('soc')}
+        onToggleInvestigations={togglePanel('investigations')}
+        onToggleHunt={togglePanel('hunt')}
+        onToggleCompliance={togglePanel('compliance')}
+        onToggleEarlyWarn={togglePanel('earlyWarn')}
+        onToggleDashboard={togglePanel('dashboard')}
         isRegistryOpen={showRegistry}
         isHITLOpen={showHITL}
         isEvaluationOpen={showEvaluation}

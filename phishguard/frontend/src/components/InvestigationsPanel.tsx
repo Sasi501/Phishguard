@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import DataTable, { type Column } from './DataTable'
+import CopyButton from './CopyButton'
 import './InvestigationsPanel.css'
 
 type Kind = 'url' | 'email' | 'document' | 'qr'
@@ -26,19 +28,82 @@ const KIND_LABELS: Record<string, string> = {
   image: 'Image', qr: 'QR image', text: 'Text',
 }
 
-const RISK_CLASS: Record<string, string> = {
-  phishing: 'inv-risk--phishing', high: 'inv-risk--high',
-  suspicious: 'inv-risk--suspicious', medium: 'inv-risk--medium',
-  safe: 'inv-risk--safe', low: 'inv-risk--safe', inconclusive: 'inv-risk--none',
-}
-
-function riskClass(level: string | null | undefined): string {
-  return RISK_CLASS[(level || '').toLowerCase()] || 'inv-risk--none'
+const RISK_BADGE: Record<string, string> = {
+  phishing: 'pg-badge--danger', high: 'pg-badge--danger',
+  suspicious: 'pg-badge--warning', medium: 'pg-badge--warning',
+  safe: 'pg-badge--safe', low: 'pg-badge--safe',
+  inconclusive: '',
 }
 
 function fmtTime(ts: number): string {
   return ts ? new Date(ts * 1000).toLocaleString() : '—'
 }
+
+function RiskBadge({ level, score }: { level?: string | null; score?: number | null }) {
+  const cls = RISK_BADGE[(level || '').toLowerCase()] ?? ''
+  return (
+    <span className={`pg-badge ${cls}`}>
+      {(level || 'unknown').toUpperCase()}
+      {score != null ? ` ${score}%` : ''}
+    </span>
+  )
+}
+
+function JsonBlock({ title, data }: { title: string; data: unknown }) {
+  const [open, setOpen] = useState(false)
+  if (data == null) return null
+  const text = typeof data === 'string' ? data : JSON.stringify(data, null, 2)
+  if (!text || text === '{}' || text === '[]') return null
+  return (
+    <div className="inv-evidence">
+      <button type="button" className="inv-evidence__toggle" onClick={() => setOpen(o => !o)}
+              aria-expanded={open}>
+        {open ? '▾' : '▸'} {title}
+      </button>
+      {open && <pre className="inv-evidence__body">{text}</pre>}
+    </div>
+  )
+}
+
+const columns: Column<Investigation>[] = [
+  {
+    key: 'risk', header: 'Risk', width: '110px',
+    sortable: true, value: r => r.risk.level || '',
+    render: r => <RiskBadge level={r.risk.level} score={r.risk.score} />,
+  },
+  {
+    key: 'kind', header: 'Type', width: '110px',
+    sortable: true, value: r => KIND_LABELS[r.kind] || r.kind,
+    render: r => <span className="inv-kind-tag">{KIND_LABELS[r.kind] || r.kind}</span>,
+  },
+  {
+    key: 'target', header: 'Target / Subject',
+    sortable: true, value: r => r.target || r.filename || r.investigation_id,
+    render: r => (
+      <span className="inv-target" title={r.target || r.filename || ''}>
+        {r.target || r.filename || r.investigation_id}
+      </span>
+    ),
+  },
+  {
+    key: 'client', header: 'Client', width: '90px', sortable: true, value: r => r.client,
+  },
+  {
+    key: 'status', header: 'Status', width: '100px', sortable: true, value: r => r.status,
+    render: r => <span className={`pg-badge ${r.status === 'completed' ? 'pg-badge--info' : ''}`}>{r.status}</span>,
+  },
+  {
+    key: 'soc', header: 'SOC', width: '80px', sortable: false,
+    render: r => r.soc_incident_id
+      ? <span className="pg-badge pg-badge--info" title={r.soc_incident_id}>linked</span>
+      : <span className="inv-muted">—</span>,
+  },
+  {
+    key: 'time', header: 'Created', width: '170px',
+    sortable: true, value: r => r.created_at,
+    render: r => <span className="inv-time">{fmtTime(r.created_at)}</span>,
+  },
+]
 
 export default function InvestigationsPanel() {
   const [token, setToken] = useState<string | null>(null)
@@ -53,7 +118,9 @@ export default function InvestigationsPanel() {
   const [message, setMessage] = useState<string | null>(null)
 
   const [items, setItems] = useState<Investigation[]>([])
+  const [listLoading, setListLoading] = useState(false)
   const [detail, setDetail] = useState<Detail | null>(null)
+  const [detailLoading, setDetailLoading] = useState(false)
   const [incidentTitle, setIncidentTitle] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
 
@@ -84,10 +151,11 @@ export default function InvestigationsPanel() {
 
   const refresh = useCallback(async () => {
     if (!token) return
+    setListLoading(true)
     try {
       const r = await api('/api/investigations/?limit=100')
       setItems(r.investigations || [])
-    } catch { /* keep stale */ }
+    } catch { /* keep stale */ } finally { setListLoading(false) }
   }, [api, token])
 
   useEffect(() => { refresh() }, [refresh])
@@ -125,11 +193,13 @@ export default function InvestigationsPanel() {
   }
 
   const openDetail = async (id: string) => {
+    setDetailLoading(true)
     try {
       const r = await api(`/api/investigations/${id}/`)
       setDetail(r.investigation)
       setIncidentTitle('')
     } catch (e) { setMessage(e instanceof Error ? e.message : 'Load failed') }
+    finally { setDetailLoading(false) }
   }
 
   const linkIncident = async () => {
@@ -150,23 +220,32 @@ export default function InvestigationsPanel() {
 
   if (!token) {
     return (
-      <section className="inv-panel glass-card">
-        <h2>Unified Investigations</h2>
-        <p className="inv-panel__hint">
-          Submit URLs, emails, documents and QR images for normalized
-          investigation tracking. Sign in with an analyst account.
-        </p>
-        <div className="inv-auth">
-          <input placeholder="Username" value={username}
-                 onChange={e => setUsername(e.target.value)} />
-          <input placeholder="Password" type="password" value={password}
-                 onChange={e => setPassword(e.target.value)}
-                 onKeyDown={e => e.key === 'Enter' && login()} />
-          <button onClick={login}>Sign in</button>
-          {authError && <span className="inv-error">{authError}</span>}
+      <section className="inv-panel pg-card">
+        <div className="inv-auth-card">
+          <div className="inv-auth-card__icon" aria-hidden="true">◈</div>
+          <h2 className="inv-auth-card__title">Unified Investigations</h2>
+          <p className="inv-panel__hint">
+            Submit URLs, emails, documents and QR images for normalized
+            investigation tracking. Sign in with an analyst account.
+          </p>
+          <div className="inv-auth">
+            <input className="pg-input" placeholder="Username" aria-label="Username"
+                   value={username} onChange={e => setUsername(e.target.value)} />
+            <input className="pg-input" placeholder="Password" type="password" aria-label="Password"
+                   value={password} onChange={e => setPassword(e.target.value)}
+                   onKeyDown={e => e.key === 'Enter' && login()} />
+            <button className="pg-btn pg-btn--primary" onClick={login}>Sign in</button>
+          </div>
+          {authError && <p className="inv-error" role="alert">{authError}</p>}
         </div>
       </section>
     )
+  }
+
+  const stats = {
+    total: items.length,
+    high: items.filter(i => ['phishing', 'high', 'suspicious'].includes((i.risk.level || '').toLowerCase())).length,
+    linked: items.filter(i => i.soc_incident_id).length,
   }
 
   const summary = detail?.summary || {}
@@ -174,85 +253,106 @@ export default function InvestigationsPanel() {
   const fusion = (report.fusion || {}) as Record<string, unknown>
   const narrative = (report.narrative || summary.narrative || '') as string
   const factors = (fusion.factors || summary.top_factors || []) as Array<Record<string, unknown>>
+  const reasons = (summary.top_reasons || []) as string[]
+  const urlsClassified = (summary.urls_classified || []) as Array<Record<string, unknown>>
 
   return (
-    <section className="inv-panel glass-card">
-      <header className="inv-panel__header">
-        <h2>Unified Investigations</h2>
-        <button className="inv-panel__signout" onClick={() => setToken(null)}>Sign out</button>
-      </header>
-
-      <div className="inv-submit">
-        <div className="inv-kinds" role="tablist">
-          {(['url', 'email', 'document', 'qr'] as Kind[]).map(k => (
-            <button key={k} role="tab" aria-selected={kind === k}
-                    className={`inv-kind ${kind === k ? 'inv-kind--active' : ''}`}
-                    onClick={() => { setKind(k); setFile(null); setMessage(null) }}>
-              {KIND_LABELS[k]}
-            </button>
-          ))}
+    <section className="inv-panel">
+      <div className="pg-page-header">
+        <div>
+          <h2 className="pg-page-header__title">Investigations</h2>
+          <p className="pg-page-header__subtitle">
+            Unified intake across URL, email, document and QR submissions
+          </p>
         </div>
-
-        {kind === 'url' ? (
-          <div className="inv-url-row">
-            <input placeholder="https://suspect.example/login"
-                   value={url} onChange={e => setUrl(e.target.value)}
-                   onKeyDown={e => e.key === 'Enter' && submit()} />
-            <button onClick={submit} disabled={busy || !url.trim()}>
-              {busy ? 'Analyzing…' : 'Investigate'}
-            </button>
-          </div>
-        ) : (
-          <div className="inv-file-row">
-            <input ref={fileRef} type="file"
-                   accept={kind === 'email' ? '.eml,.msg' :
-                           kind === 'qr' ? 'image/*' :
-                           '.pdf,.docx,.xlsx,.png,.jpg,.jpeg,.gif,.bmp,.webp,.txt,.html'}
-                   onChange={e => setFile(e.target.files?.[0] || null)} />
-            <button onClick={submit} disabled={busy || !file}>
-              {busy ? 'Analyzing…' : 'Investigate'}
-            </button>
-          </div>
-        )}
-        {message && <p className="inv-message">{message}</p>}
+        <button className="pg-btn pg-btn--ghost" onClick={() => setToken(null)}>Sign out</button>
       </div>
 
-      <div className="inv-body">
-        <div className="inv-list">
-          <h3>History ({items.length})</h3>
-          {items.length === 0 && <p className="inv-empty">No investigations yet.</p>}
-          {items.map(it => (
-            <button key={it.investigation_id}
-                    className={`inv-item ${detail?.investigation_id === it.investigation_id ? 'inv-item--active' : ''}`}
-                    onClick={() => openDetail(it.investigation_id)}>
-              <span className={`inv-risk ${riskClass(it.risk.level)}`}>
-                {it.risk.level || 'unknown'}
-              </span>
-              <span className="inv-item__kind">{KIND_LABELS[it.kind] || it.kind}</span>
-              <span className="inv-item__target">
-                {it.target || it.filename || it.investigation_id}
-              </span>
-              <span className="inv-item__id">{it.investigation_id}</span>
-              <span className="inv-item__time">{fmtTime(it.created_at)}</span>
-            </button>
-          ))}
+      <div className="inv-stats">
+        <div className="pg-stat"><div className="pg-stat__label">Total</div><div className="pg-stat__value">{stats.total}</div></div>
+        <div className="pg-stat"><div className="pg-stat__label">High risk</div><div className="pg-stat__value" style={{ color: stats.high ? 'var(--pg-danger)' : undefined }}>{stats.high}</div></div>
+        <div className="pg-stat"><div className="pg-stat__label">SOC linked</div><div className="pg-stat__value">{stats.linked}</div></div>
+      </div>
+
+      <div className="inv-submit pg-card">
+        <div className="inv-submit__body">
+          <div className="inv-kinds" role="tablist" aria-label="Submission type">
+            {(['url', 'email', 'document', 'qr'] as Kind[]).map(k => (
+              <button key={k} role="tab" aria-selected={kind === k}
+                      className={`inv-kind ${kind === k ? 'inv-kind--active' : ''}`}
+                      onClick={() => { setKind(k); setFile(null); setMessage(null) }}>
+                {KIND_LABELS[k]}
+              </button>
+            ))}
+          </div>
+
+          {kind === 'url' ? (
+            <div className="inv-url-row">
+              <input className="pg-input" placeholder="https://suspect.example/login"
+                     aria-label="URL to investigate" value={url}
+                     onChange={e => setUrl(e.target.value)}
+                     onKeyDown={e => e.key === 'Enter' && submit()} />
+              <button className="pg-btn pg-btn--primary" onClick={submit}
+                      disabled={busy || !url.trim()}>
+                {busy ? 'Analyzing…' : 'Investigate'}
+              </button>
+            </div>
+          ) : (
+            <div className="inv-file-row">
+              <input ref={fileRef} type="file" className="inv-file-input"
+                     aria-label="File to investigate"
+                     accept={kind === 'email' ? '.eml,.msg' :
+                             kind === 'qr' ? 'image/*' :
+                             '.pdf,.docx,.xlsx,.png,.jpg,.jpeg,.gif,.bmp,.webp,.txt,.html'}
+                     onChange={e => setFile(e.target.files?.[0] || null)} />
+              <button className="pg-btn pg-btn--primary" onClick={submit}
+                      disabled={busy || !file}>
+                {busy ? 'Analyzing…' : 'Investigate'}
+              </button>
+            </div>
+          )}
+          {message && <p className="inv-message" role="status">{message}</p>}
+        </div>
+      </div>
+
+      <div className="inv-layout">
+        <div className="inv-list pg-card">
+          <DataTable
+            columns={columns}
+            rows={items}
+            rowKey={r => r.investigation_id}
+            loading={listLoading}
+            searchText={r => `${r.target || ''} ${r.filename || ''} ${r.investigation_id} ${r.kind} ${r.client} ${r.risk.level || ''}`}
+            pageSize={15}
+            emptyTitle="No investigations yet"
+            emptyHint="Submissions from this workspace, the extension and Android appear here."
+            onRowClick={r => openDetail(r.investigation_id)}
+            selectedKey={detail?.investigation_id ?? null}
+          />
         </div>
 
-        {detail && (
-          <div className="inv-detail">
-            <h3>
-              {KIND_LABELS[detail.kind] || detail.kind}
-              <span className={`inv-risk ${riskClass(detail.risk.level)}`}>
-                {detail.risk.level || 'unknown'}
-                {detail.risk.score != null ? ` · ${detail.risk.score}%` : ''}
-              </span>
-            </h3>
+        {detailLoading && (
+          <div className="inv-detail pg-card"><div className="pg-skeleton" style={{ height: 120 }} /></div>
+        )}
+
+        {detail && !detailLoading && (
+          <div className="inv-detail pg-card">
+            <div className="inv-detail__header">
+              <div>
+                <h3 className="inv-detail__title">
+                  {KIND_LABELS[detail.kind] || detail.kind}
+                </h3>
+                <RiskBadge level={detail.risk.level} score={detail.risk.score} />
+              </div>
+              <button className="pg-btn pg-btn--ghost" onClick={() => setDetail(null)} aria-label="Close detail">✕</button>
+            </div>
+
             <dl className="inv-meta">
-              <div><dt>ID</dt><dd>{detail.investigation_id}</dd></div>
+              <div><dt>Investigation</dt><dd><code>{detail.investigation_id}</code> <CopyButton text={detail.investigation_id} ariaLabel="Copy investigation ID" /></dd></div>
               <div><dt>Client</dt><dd>{detail.client}</dd></div>
               <div><dt>Status</dt><dd>{detail.status}</dd></div>
-              {detail.modality_ref && <div><dt>Module ref</dt><dd>{detail.modality_ref}</dd></div>}
-              {detail.soc_incident_id && <div><dt>SOC incident</dt><dd>{detail.soc_incident_id}</dd></div>}
+              <div><dt>Created</dt><dd>{fmtTime(detail.created_at)}</dd></div>
+              {detail.modality_ref && <div><dt>Module ref</dt><dd><code>{detail.modality_ref}</code></dd></div>}
             </dl>
 
             {Boolean(summary.subject || summary.sender) && (
@@ -263,16 +363,17 @@ export default function InvestigationsPanel() {
             )}
             {narrative && <p className="inv-narrative">{narrative}</p>}
 
-            {Array.isArray(summary.top_reasons) && (summary.top_reasons as string[]).length > 0 && (
+            {reasons.length > 0 && (
               <div className="inv-section">
-                <h4>Reasons</h4>
-                <ul>{(summary.top_reasons as string[]).map((r, i) => <li key={i}>{r}</li>)}</ul>
+                <h4 className="inv-section__title">Top reasons</h4>
+                <ul className="inv-reasons">{reasons.map((r, i) => <li key={i}>{r}</li>)}</ul>
               </div>
             )}
+
             {factors.length > 0 && (
               <div className="inv-section">
-                <h4>Risk factors</h4>
-                <ul>
+                <h4 className="inv-section__title">Risk factors</h4>
+                <ul className="inv-factors">
                   {factors.map((f, i) => (
                     <li key={i}>
                       <strong>{String(f.name || f.factor || 'factor')}</strong>
@@ -283,31 +384,49 @@ export default function InvestigationsPanel() {
                 </ul>
               </div>
             )}
-            {Array.isArray(summary.urls_classified) && (summary.urls_classified as Array<Record<string, unknown>>).length > 0 && (
+
+            {urlsClassified.length > 0 && (
               <div className="inv-section">
-                <h4>Classified URLs</h4>
-                <ul>
-                  {(summary.urls_classified as Array<Record<string, unknown>>).map((u, i) => (
-                    <li key={i}>{String(u.url)} — {String(u.classification)}</li>
+                <h4 className="inv-section__title">Classified URLs</h4>
+                <ul className="inv-urls">
+                  {urlsClassified.map((u, i) => (
+                    <li key={i}>
+                      <code>{String(u.url)}</code> — {String(u.classification)}
+                    </li>
                   ))}
                 </ul>
               </div>
             )}
 
-            <div className="inv-soc-link">
-              <h4>SOC</h4>
+            <JsonBlock title="Full summary (technical)" data={summary} />
+            <JsonBlock title="Forensic report" data={report} />
+
+            <div className="inv-soc pg-card">
+              <h4 className="inv-section__title">SOC handoff</h4>
               {detail.soc_incident_id ? (
                 <p className="inv-linked">Linked to incident <code>{detail.soc_incident_id}</code></p>
               ) : (
                 <div className="inv-soc-form">
-                  <input placeholder="Incident title (optional)"
-                         value={incidentTitle}
+                  <input className="pg-input" placeholder="Incident title (optional)"
+                         aria-label="Incident title" value={incidentTitle}
                          onChange={e => setIncidentTitle(e.target.value)} />
-                  <button onClick={linkIncident} disabled={busy}>
+                  <button className="pg-btn" onClick={linkIncident} disabled={busy}>
                     Create SOC incident
                   </button>
                 </div>
               )}
+            </div>
+          </div>
+        )}
+
+        {!detail && !detailLoading && (
+          <div className="inv-detail inv-detail--empty pg-card">
+            <div className="pg-empty">
+              <div className="pg-empty__icon">◈</div>
+              <div className="pg-empty__title">Select an investigation</div>
+              <div className="pg-empty__hint">
+                Choose a row to inspect evidence, risk factors and SOC linkage.
+              </div>
             </div>
           </div>
         )}

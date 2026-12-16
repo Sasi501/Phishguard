@@ -6,15 +6,22 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 from typing import Optional
+import asyncio
 import base64
+import copy
 import hashlib
+import ipaddress
 import hmac
 import json
 import os
-import json
+import re
 import logging
 import secrets
+import threading
 import time
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from urllib.parse import urlparse
 
 from db import init_db, get_db, hash_password, verify_password, PersistenceUnavailable
@@ -109,9 +116,13 @@ def _validate_auth_token(token: Optional[str]) -> Optional[str]:
 async def startup_event():
     await init_db()
 
-# Restrict CORS to local dev origins and Chrome extensions
+# Restrict CORS to local dev origins, Chrome extensions, and any explicit
+# production origins listed in CORS_ORIGINS (comma-separated). Production
+# deployments MUST set CORS_ORIGINS to the public dashboard domain.
+_cors_origins = [o.strip() for o in os.environ.get("CORS_ORIGINS", "").split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,
+    allow_origins=_cors_origins,
     allow_origin_regex=r"^(https?://(localhost|127\.0\.0\.1):\d+|chrome-extension://.*)$",
     allow_credentials=True,
     allow_methods=["*"],
@@ -130,6 +141,19 @@ if _trusted_hosts:
 RATE_LIMIT_WINDOW = int(os.environ.get('RATE_LIMIT_WINDOW', 60))  # seconds
 RATE_LIMIT_REQUESTS = int(os.environ.get('RATE_LIMIT_REQUESTS', 60))  # requests per window
 _RATE_LIMIT_STORE: dict = {}  # in-memory fallback
+_RATE_STORE_MAX_IPS = 10000   # hard cap — beyond this, sweep stale entries
+
+
+def _rate_store_sweep(now: float) -> None:
+    """Drop IPs whose timestamps are all outside the window. Called when the
+    store grows past _RATE_STORE_MAX_IPS so the dict can't grow unboundedly
+    under many-source traffic (OCI10)."""
+    window_start = now - RATE_LIMIT_WINDOW
+    stale = [ip for ip, ts in _RATE_LIMIT_STORE.items()
+             if not ts or ts[-1] <= window_start]
+    for ip in stale:
+        _RATE_LIMIT_STORE.pop(ip, None)
+
 
 _redis_client = None
 try:
@@ -158,18 +182,278 @@ def _check_rate_limit_memory(client_ip: str) -> bool:
     now = time.time()
     window_start = now - RATE_LIMIT_WINDOW
     entries = [t for t in _RATE_LIMIT_STORE.get(client_ip, []) if t > window_start]
+    if len(_RATE_LIMIT_STORE) > _RATE_STORE_MAX_IPS:
+        _rate_store_sweep(now)
     if len(entries) >= RATE_LIMIT_REQUESTS:
+        _RATE_LIMIT_STORE[client_ip] = entries
         return False
     entries.append(now)
     _RATE_LIMIT_STORE[client_ip] = entries
     return True
 
+
+# OCI14 — client-IP resolution behind a reverse proxy.
+# X-Forwarded-For is client-controllable; it is honoured ONLY when the
+# direct peer is a configured trusted proxy (TRUSTED_PROXIES env, comma-
+# separated IPs/CIDRs — e.g. the nginx/Caddy container subnet). Even then,
+# the header is walked right-to-left past trusted hops so a client cannot
+# prepend a spoofed address to escape its bucket.
+_TRUSTED_PROXY_NETS = None
+
+
+def _trusted_proxy_nets():
+    global _TRUSTED_PROXY_NETS
+    if _TRUSTED_PROXY_NETS is None:
+        nets = []
+        for item in os.environ.get('TRUSTED_PROXIES', '').split(','):
+            item = item.strip()
+            if not item:
+                continue
+            try:
+                nets.append(ipaddress.ip_network(item, strict=False))
+            except ValueError:
+                continue
+        _TRUSTED_PROXY_NETS = nets
+    return _TRUSTED_PROXY_NETS
+
+
+def _is_trusted_proxy(ip_str: str) -> bool:
+    try:
+        addr = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return False
+    return any(addr in net for net in _trusted_proxy_nets())
+
+
+def _client_ip(request: Request) -> str:
+    try:
+        peer = request.client.host if request.client else 'unknown'
+    except Exception:
+        peer = 'unknown'
+    if peer == 'unknown' or not _is_trusted_proxy(peer):
+        return peer
+    xff = request.headers.get('x-forwarded-for', '')
+    hops = [h.strip() for h in xff.split(',') if h.strip()]
+    for hop in reversed(hops):
+        if not _is_trusted_proxy(hop):
+            return hop
+    return peer
+
+# Bounded scan concurrency — heavy analysis endpoints share a small
+# semaphore so bursts queue instead of exhausting CPU/RAM. Inference is
+# CPU/GIL-bound; SCAN_MAX_CONCURRENT should stay small on the Always-Free
+# shape (default 4; each in-flight scan can hold tens of MB plus model
+# working set). 0 or negative disables the bound (not recommended).
+SCAN_MAX_CONCURRENT = int(os.environ.get('SCAN_MAX_CONCURRENT', '4'))
+_SCAN_SLOTS = max(SCAN_MAX_CONCURRENT, 1)
+_scan_semaphore = asyncio.Semaphore(_SCAN_SLOTS)
+
+# OCI14 — true inference accounting. asyncio.to_thread() cannot be
+# cancelled: a disconnected client releases the async semaphore while the
+# worker thread keeps burning CPU. The dedicated executor bounds real
+# inference threads, and _scan_pending is released inside the worker's
+# finally — i.e. only when inference ACTUALLY finishes, queued or running.
+SCAN_QUEUE_MAX = int(os.environ.get('SCAN_QUEUE_MAX', str(_SCAN_SLOTS * 4)))
+SCAN_QUEUE_WAIT_S = float(os.environ.get('SCAN_QUEUE_WAIT_SECONDS', '15'))
+_scan_executor = ThreadPoolExecutor(
+    max_workers=_SCAN_SLOTS, thread_name_prefix='pg-infer')
+_scan_pending = 0
+_scan_pending_lock = threading.Lock()
+
+
+def _shutdown_scan_executor():
+    """OCI14 — graceful shutdown: stop accepting queued inference work and
+    let running workers finish (bounded by the slowest in-flight scan).
+    wait=False avoids hanging interpreter exit on stuck inference."""
+    _scan_executor.shutdown(wait=False, cancel_futures=True)
+
+
+import atexit
+atexit.register(_shutdown_scan_executor)
+
+
+async def _run_inference(fn, *args, **kwargs):
+    """Run CPU-bound inference on the bounded executor with admission control.
+
+    - At most SCAN_MAX_CONCURRENT + SCAN_QUEUE_MAX items are ever inside the
+      executor (running + queued), so its internal queue can never exceed
+      SCAN_QUEUE_MAX.
+    - Waiters get up to SCAN_QUEUE_WAIT_S, then an explicit 503 — no
+      unbounded queueing.
+    - _scan_pending is decremented in the worker's finally, so a cancelled
+      HTTP request cannot free accounting while inference continues.
+    """
+    global _scan_pending
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + SCAN_QUEUE_WAIT_S
+    while True:
+        with _scan_pending_lock:
+            if _scan_pending < _SCAN_SLOTS + SCAN_QUEUE_MAX:
+                _scan_pending += 1
+                break
+        if loop.time() >= deadline:
+            raise HTTPException(
+                status_code=503,
+                detail='Scan capacity exhausted; retry later.')
+        await asyncio.sleep(0.05)
+
+    def _work():
+        global _scan_pending
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            with _scan_pending_lock:
+                _scan_pending -= 1
+
+    return await loop.run_in_executor(_scan_executor, _work)
+
+
+@asynccontextmanager
+async def bounded_scan_slot():
+    """FastAPI dependency: bound concurrent heavy scan/analysis work.
+
+    Waits up to SCAN_QUEUE_WAIT_S for a slot, then returns an explicit 503
+    instead of queueing forever (OCI14).
+    """
+    try:
+        await asyncio.wait_for(
+            _scan_semaphore.acquire(), timeout=SCAN_QUEUE_WAIT_S)
+    except asyncio.TimeoutError:
+        raise HTTPException(
+            status_code=503,
+            detail='Scan capacity exhausted; retry later.')
+    try:
+        yield
+    finally:
+        _scan_semaphore.release()
+
+
+# ─── Bounded scan-result cache (OCI10) ──────────────────────────────────────
+# Identical repeat submissions (same text / same image bytes) return the
+# cached verdict instead of re-running CPU-bound inference. Detection
+# quality is unchanged — inference is deterministic for identical input.
+# URL/ensemble scans are deliberately NOT cached: verdicts are
+# time-sensitive and a stale "safe" is a security risk.
+SCAN_CACHE_ENABLED = os.environ.get("SCAN_CACHE_ENABLED", "1") != "0"
+SCAN_CACHE_TTL = int(os.environ.get("SCAN_CACHE_TTL_SECONDS", "300"))
+SCAN_CACHE_MAX = int(os.environ.get("SCAN_CACHE_MAX_ENTRIES", "512"))
+# OCI14 — byte bound in addition to entry count: a cache of 512 large
+# vision payloads could otherwise retain tens of MB. Payloads are stored
+# deep-copied; size is estimated from the serialized JSON.
+SCAN_CACHE_MAX_BYTES = int(
+    os.environ.get("SCAN_CACHE_MAX_BYTES", str(64 * 1024 * 1024)))
+_scan_cache: "OrderedDict[str, tuple[float, dict, int]]" = OrderedDict()
+_scan_cache_bytes = 0
+_scan_cache_lock = threading.Lock()
+
+# Model-version-aware invalidation: cached verdicts are only valid for the
+# exact weights that produced them. The fingerprint is (mtime_ns, size) of
+# each engine's model file, computed lazily once — a redeploy or model swap
+# changes it and orphans every stale entry naturally via new keys.
+_MODEL_FP_CACHE = {}
+
+
+def _model_fingerprint() -> str:
+    paths = []
+    try:
+        import ml.ml_service as _ml
+        paths.append(getattr(_ml, 'MODEL_PATH', ''))
+    except Exception:
+        pass
+    try:
+        from vision_module import vision_service as _vs
+        paths.append(getattr(_vs, 'MODEL_PATH', ''))
+    except Exception:
+        pass
+    try:
+        from nlp import nlp_service as _ns
+        paths.append(getattr(_ns, 'MODEL_DIR', ''))
+    except Exception:
+        pass
+    parts = []
+    for p in paths:
+        if not p:
+            continue
+        try:
+            if os.path.isdir(p):
+                # Directory model (NLP): fingerprint dir stat plus each
+                # top-level file's mtime+size so weight swaps invalidate.
+                entries = []
+                for name in sorted(os.listdir(p)):
+                    fp = os.path.join(p, name)
+                    if os.path.isfile(fp):
+                        st = os.stat(fp)
+                        entries.append(f"{name}:{st.st_mtime_ns}:{st.st_size}")
+                st = os.stat(p)
+                parts.append(f"{p}:{st.st_mtime_ns}:dir[{';'.join(entries)}]")
+            else:
+                st = os.stat(p)
+                parts.append(f"{p}:{st.st_mtime_ns}:{st.st_size}")
+        except OSError:
+            parts.append(f"{p}:missing")
+    return hashlib.sha256("|".join(parts).encode()).hexdigest()[:16]
+
+
+def _scan_cache_get(key: str):
+    if not SCAN_CACHE_ENABLED:
+        return None
+    now = time.time()
+    with _scan_cache_lock:
+        item = _scan_cache.get(key)
+        if not item:
+            return None
+        expires_at, payload, _sz = item
+        if expires_at < now:
+            del _scan_cache[key]
+            return None
+        _scan_cache.move_to_end(key)
+        return copy.deepcopy(payload)
+
+
+def _scan_cache_set(key: str, payload: dict) -> None:
+    global _scan_cache_bytes
+    if not SCAN_CACHE_ENABLED:
+        return
+    try:
+        size = len(json.dumps(payload, default=str).encode("utf-8"))
+    except Exception:
+        size = SCAN_CACHE_MAX_BYTES + 1  # unserializable → too big, skip
+    if size > SCAN_CACHE_MAX_BYTES:
+        return
+    with _scan_cache_lock:
+        old = _scan_cache.get(key)
+        if old:
+            _scan_cache_bytes -= old[2]
+        _scan_cache[key] = (time.time() + SCAN_CACHE_TTL, payload, size)
+        _scan_cache_bytes += size
+        _scan_cache.move_to_end(key)
+        while (len(_scan_cache) > SCAN_CACHE_MAX
+               or _scan_cache_bytes > SCAN_CACHE_MAX_BYTES):
+            _k, _v = _scan_cache.popitem(last=False)
+            _scan_cache_bytes -= _v[2]
+
+
+# OCI14 — sensitive inputs bypass the cache entirely. Scan inputs can
+# contain credentials, personal data or confidential message bodies; a
+# deterministic cache still retains derived evidence (e.g. SHAP tokens)
+# for other callers. Matching is deliberately conservative — a false
+# positive only costs a recompute, a false negative retains sensitive
+# data. Set SCAN_CACHE_SENSITIVE=1 to re-enable caching for them.
+SCAN_CACHE_SENSITIVE = os.environ.get("SCAN_CACHE_SENSITIVE", "0") != "0"
+_SENSITIVE_RE = re.compile(
+    r"(password|passwd|api[_-]?key|secret|bearer\s+[a-z0-9._\-]{10,}|"
+    r"-----BEGIN|ssn|social security|credit card|card number|"
+    r"account number|routing number|one[- ]time (pass)?code|otp\b)",
+    re.IGNORECASE)
+
+
+def _cacheable_text(text: str) -> bool:
+    return SCAN_CACHE_SENSITIVE or not _SENSITIVE_RE.search(text or "")
+
+
 @app.middleware("http")
 async def rate_limiter(request: Request, call_next):
-    try:
-        client_ip = request.client.host if request.client else 'unknown'
-    except Exception:
-        client_ip = 'unknown'
+    client_ip = _client_ip(request)
     try:
         if _redis_client:
             allowed = await _check_rate_limit_redis(client_ip)
@@ -331,7 +615,7 @@ async def api_ti_status():
 async def api_ti_refresh():
     """Trigger live sync of OpenPhish, PhishTank, and URLhaus feeds into fast O(1) memory index."""
     from domain_module.ti_integration import sync_threat_feeds_now
-    return sync_threat_feeds_now()
+    return await _run_inference(sync_threat_feeds_now)
 
 # ─── Authentication ──────────────────────────────────────────────────────────
 
@@ -400,39 +684,80 @@ async def _validate_image(image: UploadFile) -> bytes:
     data = await image.read()
     if len(data) > MAX_IMAGE_BYTES:
         raise HTTPException(status_code=400, detail='Image exceeds 10 MB limit')
+    try:
+        import io
+        from PIL import Image
+        with Image.open(io.BytesIO(data)) as img:
+            img.verify()
+    except Exception:
+        raise HTTPException(status_code=400, detail='Invalid or corrupt image data')
     return data
 
 
-@app.post("/api/analyze-text/")
+@app.post("/api/analyze-text/", dependencies=[Depends(bounded_scan_slot)])
 async def analyze_text(request: TextRequest):
     if not NLP_READY:
         raise HTTPException(status_code=503, detail="NLP Engine is not available yet.")
     
     if not request.text or len(request.text) > MAX_TEXT_LENGTH:
         raise HTTPException(status_code=400, detail=f'Invalid text input. Must be 1–{MAX_TEXT_LENGTH} characters.')
-        
+
+    # OCI14 — cache key carries a model fingerprint so verdicts computed
+    # under different weights can never be served after a model swap.
+    cacheable = _cacheable_text(request.text)
+    cache_key = None
+    if cacheable:
+        cache_key = ("text:" + _model_fingerprint() + ":"
+                     + hashlib.sha256(request.text.encode("utf-8")).hexdigest())
+        cached = _scan_cache_get(cache_key)
+        if cached is not None:
+            cached["cache_hit"] = True
+            return cached
+
     try:
-        result = analyze_text_with_nlp(request.text)
+        # to_thread: inference is CPU/GIL-bound; calling it directly would
+        # block the event loop (health checks, other requests) for seconds.
+        result = await _run_inference(analyze_text_with_nlp, request.text)
+        if cacheable and cache_key:
+            _scan_cache_set(cache_key, result)
+        result["cache_hit"] = False
         return result
     except Exception as e:
         raise _internal_error(e)
 
-@app.post("/api/analyze-vision/")
+@app.post("/api/analyze-vision/", dependencies=[Depends(bounded_scan_slot)])
 async def analyze_vision(image: UploadFile = File(...),
                          url: Optional[str] = Form(None)):
     if not VISION_READY:
         raise HTTPException(status_code=503, detail="Vision Engine is not available yet.")
     try:
         image_bytes = await _validate_image(image)
-        result = analyze_image_with_vision(image_bytes)
+        # OCI14 — vision results embed visual_intel evidence derived from
+        # the image; cache only when enabled for this engine.
+        vision_cache_on = os.environ.get(
+            "SCAN_CACHE_VISION", "1") != "0"
+        cache_key = None
+        if vision_cache_on:
+            cache_key = ("vision:" + _model_fingerprint() + ":"
+                         + hashlib.sha256(image_bytes).hexdigest())
+            cached = _scan_cache_get(cache_key)
+            if cached is not None:
+                cached["cache_hit"] = True
+                return cached
+        # to_thread: keep the event loop responsive during inference.
+        result = await _run_inference(analyze_image_with_vision, image_bytes)
         # M40 — additive visual brand-intelligence evidence (never a verdict).
         try:
             from vision_module.visual_intel import analyze_visual_intelligence
-            result["visual_intel"] = analyze_visual_intelligence(
-                image_bytes, page_url=url or "",
-                input_scope="submitted_image")
+            vi = await _run_inference(
+                analyze_visual_intelligence, image_bytes,
+                page_url=url or "", input_scope="submitted_image")
+            result["visual_intel"] = vi
         except Exception:
             pass
+        if vision_cache_on and cache_key:
+            _scan_cache_set(cache_key, result)
+        result["cache_hit"] = False
         return result
     except HTTPException:
         raise
@@ -446,7 +771,7 @@ async def screenshot_endpoint(url: str = Form(...)):
     from vision_module.screenshot_pipeline import capture_screenshot
     try:
         _validate_url(url)
-        res = capture_screenshot(url)
+        res = await _run_inference(capture_screenshot, url)
         # Return metadata and base64-encoded image for simplicity
         import base64
         img_b64 = base64.b64encode(res['image_bytes']).decode('ascii') if res.get('image_bytes') else None
@@ -471,19 +796,20 @@ async def analyze_domain_help():
         "detail": "This endpoint accepts POST requests with JSON { 'url': 'https://example.com' }. Use POST to analyze a domain."
     }
 
-@app.post("/api/analyze-domain/")
+@app.post("/api/analyze-domain/", dependencies=[Depends(bounded_scan_slot)])
 async def analyze_domain_endpoint(request: DomainRequest):
     if not DOMAIN_READY:
         raise HTTPException(status_code=503, detail="Domain Engine is not available yet.")
     _validate_url_syntax(request.url)
         
     try:
-        result = analyze_domain(request.url)
+        # OCI14 — domain analysis is network+CPU bound; keep off the loop.
+        result = await _run_inference(analyze_domain, request.url)
         return result
     except Exception as e:
         raise _internal_error(e)
 
-@app.post("/api/unwrap-redirect/")
+@app.post("/api/unwrap-redirect/", dependencies=[Depends(bounded_scan_slot)])
 async def unwrap_redirect_endpoint(request: DomainRequest):
     """
     Dedicated endpoint to unwrap a URL's full redirect chain.
@@ -499,11 +825,11 @@ async def unwrap_redirect_endpoint(request: DomainRequest):
         
         is_shortener = is_likely_shortener(request.url)
         
-        # Unwrap the full chain
+        # Unwrap the full chain (network-bound; keep off the event loop)
         if is_shortener:
-            unwrap_result = expand_short_url(request.url)
+            unwrap_result = await _run_inference(expand_short_url, request.url)
         else:
-            unwrap_result = unwrap_url(request.url)
+            unwrap_result = await _run_inference(unwrap_url, request.url)
         
         final_url = unwrap_result.get("final_url", request.url)
         
@@ -676,7 +1002,7 @@ def _wants_investigation(flag: Optional[str]) -> bool:
     return str(flag or "").strip().lower() in ("1", "true", "yes", "on")
 
 
-@app.post("/api/analyze-ensemble/")
+@app.post("/api/analyze-ensemble/", dependencies=[Depends(bounded_scan_slot)])
 async def analyze_ensemble(
     url: str = Form(...),
     text: Optional[str] = Form(None),
@@ -720,7 +1046,9 @@ async def analyze_ensemble(
                     }
 
             if vision_status is None:
-                ss_res = capture_screenshot(url)
+                # OCI14 — screenshot capture is blocking network+CPU work;
+                # keep it off the event loop.
+                ss_res = await _run_inference(capture_screenshot, url)
                 thumb = ss_res.get('thumb')
                 thumbnail_b64 = base64.b64encode(thumb).decode('ascii') if thumb else None
                 if ss_res.get('is_real_screenshot'):
@@ -763,7 +1091,8 @@ async def analyze_ensemble(
             try:
                 from vision_module.visual_intel import analyze_visual_intelligence
                 scope = (vision_status or {}).get("input_scope", "submitted_image")
-                result["visual_intel"] = analyze_visual_intelligence(
+                result["visual_intel"] = await _run_inference(
+                    analyze_visual_intelligence,
                     vision_image_bytes, page_url=url, input_scope=scope)
             except Exception as vi_exc:
                 logger.warning("Visual intelligence failed: %s", vi_exc)
@@ -813,7 +1142,7 @@ async def scan_help_get():
         "detail": "This endpoint accepts POST (form) with field 'url'. Use POST to scan URLs. Example: curl -X POST -F 'url=https://example.com' http://127.0.0.1:8000/api/scan/"
     }
 
-@app.post("/api/scan/")
+@app.post("/api/scan/", dependencies=[Depends(bounded_scan_slot)])
 async def scan(
     url: str = Form(...),
     text: Optional[str] = Form(None),
@@ -1021,14 +1350,15 @@ async def _visual_intel_for_url(url: str) -> dict:
                     "brand_candidates": [], "features": {}, "metrics": {},
                     "limitations": ["Visual analysis requires a real captured "
                                     "screenshot; automatic capture is disabled."]}
-        ss = capture_screenshot(url)
+        ss = await _run_inference(capture_screenshot, url)
         img = ss.get("image_bytes") if ss.get("is_real_screenshot") else None
         if not img:
             return {**base, "status": "unavailable",
                     "reason": ss.get("error") or "no_real_screenshot",
                     "brand_candidates": [], "features": {}, "metrics": {}}
         from vision_module.visual_intel import analyze_visual_intelligence
-        return analyze_visual_intelligence(
+        return await _run_inference(
+            analyze_visual_intelligence,
             img, page_url=url, input_scope="captured_screenshot")
     except Exception as exc:
         logger.warning("Visual intelligence unavailable for %s: %s", url, exc)
@@ -1061,7 +1391,7 @@ def _discovery_from_context(ctx: dict, url: str) -> dict | None:
 
 # ─── M29 — Email Security Intelligence ──────────────────────────────────────
 
-@app.post("/api/email/analyze/")
+@app.post("/api/email/analyze/", dependencies=[Depends(bounded_scan_slot)])
 async def email_analyze(
     file: UploadFile = File(...),
     do_dns: bool = Form(True),
@@ -1101,7 +1431,7 @@ async def email_analyze(
 
 # ─── M30 — Document / Image / QR Intelligence ───────────────────────────────
 
-@app.post("/api/documents/analyze/")
+@app.post("/api/documents/analyze/", dependencies=[Depends(bounded_scan_slot)])
 async def document_analyze(
     file: UploadFile = File(...),
     do_ocr: bool = Form(True),
@@ -1141,7 +1471,7 @@ class Phase2Request(BaseModel):
     record_investigation: bool = False
 
 
-@app.post("/api/phase2/scan/")
+@app.post("/api/phase2/scan/", dependencies=[Depends(bounded_scan_slot)])
 async def phase2_scan(request: Phase2Request):
     """Full Phase II analysis: campaign DNA, behaviour change, prediction, forensics."""
     _validate_url_syntax(request.url)
@@ -1385,7 +1715,7 @@ class InfraAnalyzeRequest(BaseModel):
     record: bool = True
 
 
-@app.post("/api/infra/analyze/")
+@app.post("/api/infra/analyze/", dependencies=[Depends(bounded_scan_slot)])
 async def infra_analyze(request: InfraAnalyzeRequest):
     """Collect DNS/ASN/TLS infrastructure evidence for a URL.
 
@@ -1422,7 +1752,7 @@ class PredictiveEvaluateRequest(BaseModel):
     temporal: bool = False
 
 
-@app.post("/api/predictive/evaluate/")
+@app.post("/api/predictive/evaluate/", dependencies=[Depends(bounded_scan_slot)])
 async def predictive_evaluate(request: PredictiveEvaluateRequest):
     """Evaluate predictive scores against labels with temporal splitting.
 
@@ -2528,7 +2858,7 @@ async def ew_candidate(candidate_id: str,
         _ent_error(e)
 
 
-@app.post("/api/earlywarn/scan/")
+@app.post("/api/earlywarn/scan/", dependencies=[Depends(bounded_scan_slot)])
 async def ew_scan(req: EwScanRequest, ctx: dict = Depends(_ent_actor)):
     from earlywarn_module import engine
     try:
@@ -3071,7 +3401,7 @@ class InvestigationIncidentRequest(BaseModel):
     priority: str = "p3"
 
 
-@app.post("/api/investigations/")
+@app.post("/api/investigations/", dependencies=[Depends(bounded_scan_slot)])
 async def investigation_submit(
     kind: Optional[str] = Form(None),
     url: Optional[str] = Form(None),
@@ -3350,7 +3680,7 @@ async def phase2_forensics_report(report_id: str):
         raise _internal_error(e)
 
 
-@app.post("/api/phase2/forensics/")
+@app.post("/api/phase2/forensics/", dependencies=[Depends(bounded_scan_slot)])
 async def phase2_forensics(request: Phase2Request):
     """Generate and store a forensic report for a URL."""
     _validate_url_syntax(request.url)
@@ -3366,7 +3696,7 @@ async def phase2_forensics(request: Phase2Request):
 
 # ─── M17 — Unknown Threat Discovery & Brand Impersonation ────────────────────
 
-@app.post("/api/discovery/analyze/")
+@app.post("/api/discovery/analyze/", dependencies=[Depends(bounded_scan_slot)])
 async def discovery_analyze(request: DomainRequest):
     """Unknown-threat discovery + brand impersonation for a single URL.
 

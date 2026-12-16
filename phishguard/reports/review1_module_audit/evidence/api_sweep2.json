@@ -1,0 +1,254 @@
+[
+ {
+  "name": "scan_post_form",
+  "status": 200,
+  "secs": 3.02,
+  "resp": "{\"ensemble_score_percent\":2.65,\"confidence\":2.65,\"ensemble_risk_level\":\"safe\",\"analysis_status\":\"complete\",\"engine_status\":{\"url_ml\":{\"status\":\"available\",\"applicable\":true},\"nlp\":{\"status\":\"unavailab"
+ },
+ {
+  "name": "ensemble_form",
+  "status": 200,
+  "secs": 2.63,
+  "resp": "{\"ensemble_score_percent\":2.65,\"confidence\":2.65,\"ensemble_risk_level\":\"safe\",\"analysis_status\":\"complete\",\"engine_status\":{\"url_ml\":{\"status\":\"available\",\"applicable\":true},\"nlp\":{\"status\":\"unavailab"
+ },
+ {
+  "name": "ensemble_badurl",
+  "status": 400,
+  "secs": 2.05,
+  "resp": "{\"detail\":\"URL must use http or https scheme\"}"
+ },
+ {
+  "name": "scan_badurl",
+  "status": 400,
+  "secs": 2.06,
+  "resp": "{\"detail\":\"URL must use http or https scheme\"}"
+ },
+ {
+  "name": "hitl_submit_analyst",
+  "status": 200,
+  "secs": 2.18,
+  "resp": "{\"url\":\"https://example.com\",\"user_label\":\"safe\",\"final_label\":\"unknown\",\"status\":\"pending\",\"created_at\":1796206756.664279,\"updated_at\":1796206756.6642792,\"reviewer\":null,\"submitted_at\":1796206756.664"
+ },
+ {
+  "name": "hitl_submit_noauth",
+  "status": 401,
+  "secs": 2.03,
+  "resp": "{\"detail\":\"Valid analyst auth token required\"}"
+ },
+ {
+  "name": "hitl_submit_badlabel",
+  "status": 400,
+  "secs": 2.05,
+  "resp": "{\"detail\":\"Invalid user label. Must be phishing, safe, or suspicious.\"}"
+ },
+ {
+  "name": "email_eml",
+  "status": 200,
+  "secs": 2.94,
+  "resp": "{\"investigation_id\":\"eml-d86e2fd8da10\",\"schema_version\":\"1.0\",\"module\":\"email_security_intelligence\",\"module_version\":\"1.0.0\",\"generated_at\":1796206763.1280477,\"elapsed_ms\":520.16,\"parse_status\":\"ok\","
+ },
+ {
+  "name": "email_wrong_ext",
+  "status": 400,
+  "secs": 2.03,
+  "resp": "{\"detail\":\"Only .eml (and unsupported .msg probe) files are accepted.\"}"
+ },
+ {
+  "name": "doc_pdf",
+  "status": 200,
+  "secs": 3.66,
+  "resp": "{\"investigation_id\":\"doc-a5d401d5d9eb\",\"filename\":\"doc.pdf\",\"size_bytes\":68,\"detected_format\":\"pdf\",\"signature_confidence\":\"high\",\"extension_mismatch\":false,\"status\":\"completed\",\"detectors\":{\"pdf\":{\"d"
+ },
+ {
+  "name": "doc_txt",
+  "status": 200,
+  "secs": 2.13,
+  "resp": "{\"investigation_id\":\"doc-5c0dfa061314\",\"filename\":\"doc.txt\",\"size_bytes\":37,\"detected_format\":\"text\",\"signature_confidence\":\"medium\",\"extension_mismatch\":false,\"status\":\"completed\",\"detectors\":{\"text\""
+ },
+ {
+  "name": "doc_exe",
+  "status": 200,
+  "secs": 2.1,
+  "resp": "{\"investigation_id\":\"doc-b5baab0018f8\",\"filename\":\"evil.exe\",\"size_bytes\":102,\"detected_format\":\"unknown\",\"signature_confidence\":\"none\",\"extension_mismatch\":false,\"status\":\"unsupported\",\"detectors\":{}"
+ },
+ {
+  "name": "p2_fingerprint",
+  "status": 422,
+  "secs": 2.05,
+  "resp": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"------rv18b634e54e14\\r\\nContent-Disposition: form-data; n"
+ },
+ {
+  "name": "p2_observe",
+  "status": 422,
+  "secs": 2.05,
+  "resp": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"------rva95e5df09458\\r\\nContent-Disposition: form-data; n"
+ },
+ {
+  "name": "p2_match",
+  "status": 422,
+  "secs": 2.05,
+  "resp": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"------rv22ad4a25f70d\\r\\nContent-Disposition: form-data; n"
+ },
+ {
+  "name": "graph_neighbors2",
+  "status": 200,
+  "secs": 2.18,
+  "resp": "{\"center\":\"domain:example.com\",\"depth\":1,\"graph\":{\"nodes\":[{\"_id\":\"domain:example.com\",\"type\":\"domain\",\"value\":\"example.com\",\"hostname\":\"example.com\",\"url\":\"https://example.com\",\"first_seen\":179620601"
+ },
+ {
+  "name": "intel_calibrate2",
+  "status": 200,
+  "secs": 2.03,
+  "resp": "{\"band\":\"MEDIUM\",\"legacy_risk_level\":\"medium\",\"band_mapping\":\"deterministic view over fusion score; detection thresholds unchanged\",\"score_percent\":50,\"score_kind\":\"unavailable\",\"calibrated_probabilit"
+ },
+ {
+  "name": "intel_evidence2",
+  "status": 422,
+  "secs": 2.07,
+  "resp": "{\"detail\":[{\"type\":\"missing\",\"loc\":[\"body\",\"scan_id\"],\"msg\":\"Field required\",\"input\":{\"evidence\":{\"type\":\"test\",\"data\":{}}}},{\"type\":\"missing\",\"loc\":[\"body\",\"finding\"],\"msg\":\"Field required\",\"input\":{"
+ },
+ {
+  "name": "intel_feedback2",
+  "status": 422,
+  "secs": 2.05,
+  "resp": "{\"detail\":[{\"type\":\"missing\",\"loc\":[\"body\",\"scan_id\"],\"msg\":\"Field required\",\"input\":{\"feedback\":{\"url\":\"https://example.com\",\"verdict\":\"safe\",\"actual\":\"phishing\"}}},{\"type\":\"missing\",\"loc\":[\"body\",\"v"
+ },
+ {
+  "name": "infra_analyze2",
+  "status": 422,
+  "secs": 2.06,
+  "resp": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":\"------rv085f772f1a6d\\r\\nContent-Disposition: form-data; n"
+ },
+ {
+  "name": "predictive_eval2",
+  "status": 200,
+  "secs": 2.06,
+  "resp": "{\"model\":\"heuristic\",\"evaluation\":{\"model\":\"heuristic\",\"n\":0,\"class_balance\":{\"positives\":0,\"negatives\":0,\"positive_rate\":null},\"at_threshold\":{\"threshold\":0.5,\"tp\":0,\"fp\":0,\"tn\":0,\"fn\":0,\"precision\":"
+ },
+ {
+  "name": "hunt_search2",
+  "status": 400,
+  "secs": 2.09,
+  "resp": "{\"detail\":\"entity 'any' requires q or filters\"}"
+ },
+ {
+  "name": "hunt_pivot2",
+  "status": 422,
+  "secs": 2.1,
+  "resp": "{\"detail\":[{\"type\":\"missing\",\"loc\":[\"body\",\"entity_type\"],\"msg\":\"Field required\",\"input\":{\"spec\":{\"entity_type\":\"domain\",\"value\":\"example.com\"}}},{\"type\":\"missing\",\"loc\":[\"body\",\"value\"],\"msg\":\"Field "
+ },
+ {
+  "name": "investigations_create2",
+  "status": 200,
+  "secs": 2.96,
+  "resp": "{\"investigation\":{\"investigation_id\":\"inv-1544e1fbdb1f\",\"org_id\":\"default\",\"creator\":\"review1auditor\",\"kind\":\"url\",\"client\":\"unknown\",\"client_request_id\":null,\"intake\":{\"intake_version\":\"intake-1.0.0\""
+ },
+ {
+  "name": "investigations_doc",
+  "status": 200,
+  "secs": 2.6,
+  "resp": "{\"investigation\":{\"investigation_id\":\"inv-f4e199c77dd1\",\"org_id\":\"default\",\"creator\":\"review1auditor\",\"kind\":\"document\",\"client\":\"unknown\",\"client_request_id\":null,\"intake\":{\"intake_version\":\"intake-1"
+ },
+ {
+  "name": "investigations_noauth",
+  "status": 401,
+  "secs": 2.06,
+  "resp": "{\"detail\":\"Valid analyst auth token required\"}"
+ },
+ {
+  "name": "discovery_analyze2",
+  "status": 200,
+  "secs": 2.34,
+  "resp": "{\"url\":\"https://example.com\",\"final_url\":\"https://example.com\",\"discovery\":{\"verdict\":\"unknown\",\"confidence\":\"low\",\"score\":0.15,\"supporting_categories\":[\"infrastructure\"],\"signals\":[{\"category\":\"infra"
+ },
+ {
+  "name": "analyze_text_retry",
+  "status": 200,
+  "secs": 8.71,
+  "resp": "{\"nlp_score\":0.6427,\"nlp_risk_level\":\"suspicious\",\"detected_language\":\"en\",\"shap_features\":[{\"feature\":\"account\",\"shap_value\":0.0137},{\"feature\":\"suspended\",\"shap_value\":0.0129},{\"feature\":\"example\",\""
+ },
+ {
+  "name": "analyze_vision2",
+  "status": 500,
+  "secs": 2.41,
+  "resp": "{\"detail\":\"Internal server error.\"}"
+ },
+ {
+  "name": "screenshot2",
+  "status": 200,
+  "secs": 2.08,
+  "resp": "{\"original_url\":\"https://example.com\",\"final_url\":\"https://example.com\",\"width\":1200,\"height\":800,\"phash\":\"7FFFFFFFFFFFFFFF\",\"elapsed\":0.03974771499633789,\"image_base64\":\"/9j/4AAQSkZJRgABAQAAAQABAAD/2"
+ },
+ {
+  "name": "orgs_create_analyst",
+  "status": 403,
+  "secs": 2.06,
+  "resp": "{\"detail\":\"Forbidden\"}"
+ },
+ {
+  "name": "rt_subscribe",
+  "status": 200,
+  "secs": 2.24,
+  "resp": "{\"subscription\":{\"_id\":\"sub-89f164188a6e\",\"sub_id\":\"sub-553d2393b0ad\",\"org_id\":\"default\",\"username\":\"review1auditor\",\"name\":\"\",\"types\":[\"*\"],\"created_at\":1796206826.0297418,\"last_seen_at\":null,\"disabl"
+ },
+ {
+  "name": "compliance_export_create",
+  "status": 422,
+  "secs": 2.09,
+  "resp": "{\"detail\":[{\"type\":\"missing\",\"loc\":[\"body\",\"kind\"],\"msg\":\"Field required\",\"input\":{\"format\":\"json\"}}]}"
+ },
+ {
+  "name": "compliance_retention_create",
+  "status": 422,
+  "secs": 2.1,
+  "resp": "{\"detail\":[{\"type\":\"missing\",\"loc\":[\"body\",\"retain_days\"],\"msg\":\"Field required\",\"input\":{\"collection\":\"scans\",\"days\":30}}]}"
+ },
+ {
+  "name": "as_discover",
+  "status": 401,
+  "secs": 2.07,
+  "resp": "{\"detail\":\"Valid analyst auth token required\"}"
+ },
+ {
+  "name": "forensics_report",
+  "status": 200,
+  "secs": 6.77,
+  "resp": "{\"report\":{\"report_id\":\"frep-4878407bc23a\",\"generated_at\":1796206839.075617,\"generated_by\":\"review1auditor\",\"org_id\":\"default\",\"scope\":{\"domain\":\"example.com\",\"incident_id\":null,\"campaign_id\":null},\"e"
+ },
+ {
+  "name": "earlywarn_scan",
+  "status": 401,
+  "secs": 2.05,
+  "resp": "{\"detail\":\"Valid analyst auth token required\"}"
+ },
+ {
+  "name": "webhook_create",
+  "status": 200,
+  "secs": 2.22,
+  "resp": "{\"hook\":{\"_id\":\"hook-1354e9da879d\",\"hook_id\":\"hook-2080ac3c91ae\",\"org_id\":\"default\",\"url\":\"https://example.com/hook\",\"events\":[\"scan.completed\"],\"created_by\":\"review1auditor\",\"created_at\":1796206843.3"
+ },
+ {
+  "name": "playbook_create",
+  "status": 400,
+  "secs": 2.11,
+  "resp": "{\"detail\":\"at least one step is required\"}"
+ },
+ {
+  "name": "apikey_create",
+  "status": 422,
+  "secs": 2.09,
+  "resp": "{\"detail\":[{\"type\":\"missing\",\"loc\":[\"body\",\"scopes\"],\"msg\":\"Field required\",\"input\":{\"name\":\"rv1key\"}}]}"
+ },
+ {
+  "name": "siem_configure",
+  "status": 422,
+  "secs": 2.07,
+  "resp": "{\"detail\":[{\"type\":\"missing\",\"loc\":[\"body\",\"provider\"],\"msg\":\"Field required\",\"input\":{\"type\":\"webhook\",\"target\":\"https://example.com\"}},{\"type\":\"missing\",\"loc\":[\"body\",\"endpoint\"],\"msg\":\"Field requir"
+ },
+ {
+  "name": "monitoring_run",
+  "status": 403,
+  "secs": 2.02,
+  "resp": "{\"detail\":\"Forbidden\"}"
+ }
+]

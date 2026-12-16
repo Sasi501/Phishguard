@@ -165,6 +165,7 @@ export default function EarlyWarnPanel() {
       )}
 
       <h3>Candidates</h3>
+      <div className="table-scroll">
       <table className="hunt-table">
         <thead><tr><th>Score</th><th>Label</th><th>Domains</th><th>Corr.</th><th>Trajectory</th><th>Last seen</th><th></th></tr></thead>
         <tbody>
@@ -182,6 +183,7 @@ export default function EarlyWarnPanel() {
           {cands.length === 0 && <tr><td colSpan={7}>No candidates yet — run a detection scan.</td></tr>}
         </tbody>
       </table>
+      </div>
 
       {selected && (
         <div className="hunt-pivot">

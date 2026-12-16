@@ -202,7 +202,7 @@ fun DocumentScreen(onBack: () -> Unit) {
                         }
                         Text(
                             "Risk: ${risk?.level ?: "unknown"}" +
-                                (risk?.score?.let { s -> " (${"%.0f".format(s * 100)}%)" } ?: ""),
+                                formatInvestigationRiskScore(risk?.score),
                             style = MaterialTheme.typography.titleMedium,
                             color = when (risk?.level?.lowercase()) {
                                 "safe", "low" -> PhisGuardColors.Green
@@ -230,3 +230,8 @@ fun DocumentScreen(onBack: () -> Unit) {
         }
     }
 }
+
+/** Investigation risk.score is already a percentage (backend stores
+ * round(index*100,1) or ensemble_score_percent) — never multiply again. */
+internal fun formatInvestigationRiskScore(score: Double?): String =
+    score?.let { " (${"%.0f".format(it)}%)" } ?: ""

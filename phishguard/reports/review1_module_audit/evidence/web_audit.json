@@ -1,0 +1,123 @@
+{
+ "panels": {
+  "Command Center": {
+   "status": "OK",
+   "console": [],
+   "pageerr": [],
+   "net": [],
+   "errtext": []
+  },
+  "Global Dashboard": {
+   "status": "OK",
+   "console": [],
+   "pageerr": [],
+   "net": [],
+   "errtext": []
+  },
+  "Email Intelligence": {
+   "status": "OK",
+   "console": [],
+   "pageerr": [],
+   "net": [],
+   "errtext": []
+  },
+  "Threat Intelligence": {
+   "status": "OK",
+   "console": [],
+   "pageerr": [],
+   "net": [],
+   "errtext": []
+  },
+  "Early Warning": {
+   "status": "OK",
+   "console": [],
+   "pageerr": [],
+   "net": [],
+   "errtext": []
+  },
+  "Investigations": {
+   "status": "OK",
+   "console": [],
+   "pageerr": [],
+   "net": [],
+   "errtext": []
+  },
+  "SOC Incidents": {
+   "status": "OK",
+   "console": [],
+   "pageerr": [],
+   "net": [],
+   "errtext": []
+  },
+  "Threat Hunting": {
+   "status": "OK",
+   "console": [],
+   "pageerr": [],
+   "net": [],
+   "errtext": []
+  },
+  "Campaigns": {
+   "status": "OK",
+   "console": [],
+   "pageerr": [],
+   "net": [],
+   "errtext": []
+  },
+  "Relation Graph": {
+   "status": "OK",
+   "console": [],
+   "pageerr": [],
+   "net": [],
+   "errtext": []
+  },
+  "Deep Scan": {
+   "status": "OK",
+   "console": [],
+   "pageerr": [],
+   "net": [],
+   "errtext": []
+  },
+  "Scan Analytics": {
+   "status": "OK",
+   "console": [],
+   "pageerr": [],
+   "net": [],
+   "errtext": []
+  },
+  "Model Evaluation": {
+   "status": "OK",
+   "console": [],
+   "pageerr": [],
+   "net": [],
+   "errtext": [
+    "Evaluation artifact unavailable",
+    "Evaluation artifact unavailable"
+   ]
+  },
+  "Registry": {
+   "status": "OK",
+   "console": [],
+   "pageerr": [],
+   "net": [],
+   "errtext": []
+  },
+  "HITL Review": {
+   "status": "OK",
+   "console": [],
+   "pageerr": [],
+   "net": [],
+   "errtext": []
+  },
+  "Compliance & Audit": {
+   "status": "OK",
+   "console": [],
+   "pageerr": [],
+   "net": [],
+   "errtext": []
+  },
+  "_scan": {
+   "status": "NO_INPUT"
+  }
+ },
+ "all_net_errs": []
+}

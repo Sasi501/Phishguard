@@ -1,0 +1,59 @@
+name: Rollback deployment
+
+# Manual rollback to a previously verified release on the OCI VM.
+# Requires prod environment approval. Restores images recorded in
+# /opt/phishguard-backups/last-known-good.env (written after every verified
+# deploy) or explicit image refs supplied as inputs.
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Target environment'
+        type: choice
+        options: [dev, prod]
+        default: prod
+      backend_image:
+        description: 'Backend image ref (blank = last-known-good)'
+        required: false
+      frontend_image:
+        description: 'Frontend image ref (blank = last-known-good)'
+        required: false
+
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ inputs.environment }}
+    permissions:
+      contents: read
+    env:
+      DEPLOY_PATH: ${{ vars.OCI_DEPLOY_PATH || '/opt/phishguard' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure SSH
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "${{ secrets.OCI_SSH_PRIVATE_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "${{ secrets.OCI_SSH_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+      - name: Execute rollback on VM
+        env:
+          LAST_BACKEND: ${{ inputs.backend_image }}
+          LAST_FRONTEND: ${{ inputs.frontend_image }}
+        run: |
+          ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            ${{ secrets.OCI_SSH_USER }}@${{ secrets.OCI_SSH_HOST }} \
+            "cd '$DEPLOY_PATH/phishguard/deploy/oci' && \
+             LAST_BACKEND='$LAST_BACKEND' LAST_FRONTEND='$LAST_FRONTEND' \
+             ./release/rollback.sh"
+      - name: Notify
+        if: always()
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: |
+          if [ -n "$SLACK_WEBHOOK_URL" ]; then
+            curl -fsS -X POST "$SLACK_WEBHOOK_URL" -H 'Content-Type: application/json' \
+              -d "{\"text\":\"PhishGuard rollback ${{ job.status }} — env=${{ inputs.environment }} run=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}\"}"
+          fi

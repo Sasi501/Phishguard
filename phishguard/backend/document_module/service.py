@@ -331,7 +331,8 @@ async def analyze_document(data: bytes, filename: str = "",
     report["limitations"] = [x for x in lims if not (x in seen or seen.add(x))][:20]
 
     fusion = fuse_document_risk(
-        {name: {"signals": d.get("signals") or []}
+        {name: {"signals": d.get("signals") or [],
+                "status": d.get("status")}
          for name, d in report["detectors"].items()},
         entity_result={"signals": entity_corr.get("signals") or [],
                        "metrics": entity_corr.get("metrics") or {}},

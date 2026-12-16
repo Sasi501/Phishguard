@@ -69,10 +69,13 @@ def test_hitl_submit_requires_analyst(client):
     assert r.status_code == 401
 
 
-def test_hitl_submit_with_analyst_token(client):
+def test_hitl_submit_with_analyst_token(client, monkeypatch):
     # The shared motor client may be bound to a dead event loop from an
     # earlier test file; reset so it rebinds to this client's live loop.
+    # OCI15 — isolate writes to a dedicated test database so analyst-case
+    # fixtures never touch the production `phishguard` dataset.
     import db
+    monkeypatch.setattr(db, "DB_NAME", "phishguard_test_m24")
     db.reset_db_client()
     r = client.post("/api/hitl/submit/",
                     data={"url": "https://m24-test.example.com",

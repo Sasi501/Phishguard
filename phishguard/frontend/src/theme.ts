@@ -1,19 +1,20 @@
 export const COLORS = {
-  baseBg:         '#050508',
-  neonCyan:       '#00e5ff',
-  neonAmber:      '#ffa940',
-  neonCrimson:    '#ff4d4f',
-  neonGreen:      '#39ff14',
-  glass:          'rgba(255, 255, 255, 0.04)',
-  glassBorder:    'rgba(0, 229, 255, 0.15)',
-  glassShadow:    '0 8px 32px rgba(0, 229, 255, 0.08)',
-  text:           '#e0e0e0',
-  textMuted:      'rgba(224, 224, 224, 0.7)',
+  baseBg:         '#0b1220',
+  neonCyan:       '#38bdf8',
+  neonAmber:      '#fbbf24',
+  neonCrimson:    '#f87171',
+  neonGreen:      '#34d399',
+  glass:          '#111a2e',
+  glassBorder:    '#24334f',
+  glassShadow:    '0 1px 2px rgba(2, 6, 16, 0.4), 0 4px 16px rgba(2, 6, 16, 0.25)',
+  text:           '#e6edf7',
+  textMuted:      '#93a1b8',
 } as const
 
 export const FONTS = {
   body:    "'Inter', system-ui, sans-serif",
-  heading: "'Orbitron', 'Share Tech Mono', monospace",
+  heading: "'Inter', system-ui, sans-serif",
+  mono:    "'JetBrains Mono', ui-monospace, monospace",
 } as const
 
 export const DURATIONS = {

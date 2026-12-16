@@ -14,7 +14,10 @@ import com.phishguard.aegis.util.UrlValidator
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -37,14 +40,55 @@ sealed interface ApiResult<out T> {
     data class Error(val message: String, val kind: ApiErrorKind = ApiErrorKind.GENERIC) : ApiResult<Nothing>
 }
 
+/**
+ * M78 — per-endpoint coroutine bounds. OkHttp's `callTimeout` does not cover
+ * time spent queued inside the dispatcher (e.g. waiting for a per-host
+ * connection slot after connectivity loss), which is how a scan could spin
+ * forever without emitting a packet. `withTimeout` bounds the *entire*
+ * suspend call — queue wait included — and cancellation propagates into
+ * Retrofit/OkHttp, freeing the slot for the next attempt.
+ */
+data class CallTimeouts(
+    val healthMs: Long = 15_000,
+    val scanMs: Long = 90_000,
+    val deepScanMs: Long = 170_000,
+    val investigationMs: Long = 60_000,
+)
+
 class ScanRepository(
     private val baseUrlProvider: () -> String,
     private val historyDao: ScanHistoryDao,
     /** M34 — optional analyst token for investigation/SOC endpoints. */
     private val analystTokenProvider: () -> String? = { null },
+    /** M78 — injectable bounds; tests pass small values. */
+    private val timeouts: CallTimeouts = CallTimeouts(),
 ) : ScanGateway {
 
     private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
+
+    private companion object {
+        const val TIMEOUT_MESSAGE =
+            "Request timed out. Check your connection and try again."
+    }
+
+    /**
+     * Runs [block] under a hard coroutine timeout. A timeout becomes a
+     * user-facing [ApiErrorKind.TIMEOUT] result; genuine coroutine
+     * cancellation is always rethrown so structured cancellation (ViewModel
+     * scope teardown, user navigation) is never swallowed.
+     */
+    private suspend fun <T> boundedCall(
+        timeoutMs: Long,
+        block: suspend () -> T,
+    ): ApiResult<T> = try {
+        ApiResult.Success(withTimeout(timeoutMs) { block() })
+    } catch (t: TimeoutCancellationException) {
+        ApiResult.Error(TIMEOUT_MESSAGE, ApiErrorKind.TIMEOUT)
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (t: Throwable) {
+        ApiResult.Error(friendlyMessage(t), kindOf(t))
+    }
 
     /** Retrofit instances are cached per base URL — rebuilding per call would
      *  discard connection pools and TLS sessions. */
@@ -72,38 +116,32 @@ class ScanRepository(
         return api
     }
 
-    override suspend fun health(): ApiResult<HealthResponse> = runCatching {
-        api().health()
-    }.fold(
-        onSuccess = { ApiResult.Success(it) },
-        onFailure = { ApiResult.Error(friendlyMessage(it), kindOf(it)) },
-    )
+    override suspend fun health(): ApiResult<HealthResponse> =
+        boundedCall(timeouts.healthMs) { api().health() }
 
     override suspend fun scan(url: String): ApiResult<AnalyzeResponse> {
         val body = url.toRequestBody("text/plain".toMediaType())
         // M34: user-initiated scans always opt in to unified investigation
         // recording so every client shares the same investigation identity.
         val record = "1".toRequestBody("text/plain".toMediaType())
-        return try {
-            val res = api().scan(body, record)
-            ApiResult.Success(
-                res,
-                historyId = persistScan(url, "scan", res, res.unifiedInvestigationId),
+        return when (val r = boundedCall(timeouts.scanMs) { api().scan(body, record) }) {
+            is ApiResult.Success -> ApiResult.Success(
+                r.data,
+                historyId = persistScan(url, "scan", r.data, r.data.unifiedInvestigationId),
             )
-        } catch (t: Throwable) {
-            ApiResult.Error(friendlyMessage(t), kindOf(t))
+            is ApiResult.Error -> r
         }
     }
 
     override suspend fun deepScan(url: String): ApiResult<Phase2ScanResponse> {
-        return try {
-            val res = api().deepScan(Phase2ScanRequest(url, recordInvestigation = true))
-            ApiResult.Success(
-                res,
-                historyId = persistDeepScan(url, res, res.unifiedInvestigationId),
+        return when (val r = boundedCall(timeouts.deepScanMs) {
+            api().deepScan(Phase2ScanRequest(url, recordInvestigation = true))
+        }) {
+            is ApiResult.Success -> ApiResult.Success(
+                r.data,
+                historyId = persistDeepScan(url, r.data, r.data.unifiedInvestigationId),
             )
-        } catch (t: Throwable) {
-            ApiResult.Error(friendlyMessage(t), kindOf(t))
+            is ApiResult.Error -> r
         }
     }
 
@@ -123,33 +161,26 @@ class ScanRepository(
                 "file", fileName ?: "upload.bin", body,
             )
         } else null
-        return try {
-            ApiResult.Success(
-                api().submitInvestigation(
-                    kind = kind.toRequestBody("text/plain".toMediaType()),
-                    client = "android".toRequestBody("text/plain".toMediaType()),
-                    url = target?.toRequestBody("text/plain".toMediaType()),
-                    // M56 — idempotency key: the backend dedupes on
-                    // (org_id, creator, client_request_id), so a retried
-                    // submission returns the same investigation.
-                    clientRequestId = UUID.randomUUID().toString()
-                        .toRequestBody("text/plain".toMediaType()),
-                    file = filePart,
-                    auth = authHeader(),
-                )
+        return boundedCall(timeouts.investigationMs) {
+            api().submitInvestigation(
+                kind = kind.toRequestBody("text/plain".toMediaType()),
+                client = "android".toRequestBody("text/plain".toMediaType()),
+                url = target?.toRequestBody("text/plain".toMediaType()),
+                // M56 — idempotency key: the backend dedupes on
+                // (org_id, creator, client_request_id), so a retried
+                // submission returns the same investigation.
+                clientRequestId = UUID.randomUUID().toString()
+                    .toRequestBody("text/plain".toMediaType()),
+                file = filePart,
+                auth = authHeader(),
             )
-        } catch (t: Throwable) {
-            ApiResult.Error(friendlyMessage(t), kindOf(t))
         }
     }
 
-    override suspend fun investigationHistory(limit: Int): ApiResult<InvestigationListResponse> {
-        return try {
-            ApiResult.Success(api().investigations(limit = limit, auth = authHeader()))
-        } catch (t: Throwable) {
-            ApiResult.Error(friendlyMessage(t), kindOf(t))
+    override suspend fun investigationHistory(limit: Int): ApiResult<InvestigationListResponse> =
+        boundedCall(timeouts.investigationMs) {
+            api().investigations(limit = limit, auth = authHeader())
         }
-    }
 
     private fun authHeader(): String? =
         analystTokenProvider()?.let { "Bearer $it" }

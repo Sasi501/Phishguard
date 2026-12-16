@@ -453,6 +453,31 @@ def test_fusion_report_shape():
     assert "elapsed_ms" in r
 
 
+def test_corrupt_pdf_is_inconclusive_not_clean():
+    """M79 closeout: an unparseable PDF must not be labelled 'clean'."""
+    r = _analyze(b"%PDF-1.4\nthis is not a real pdf body",
+                 filename="corrupt.pdf", do_ocr=False)
+    assert r["detectors"]["pdf"]["status"] == "failed"
+    f = r["fusion"]
+    assert f["risk_level"] == "inconclusive"
+    assert f["inconclusive_reason"] == "no detector completed analysis"
+    assert f["risk_index"] == 0
+
+
+def test_valid_pdf_still_clean():
+    r = _analyze(_pdf_text("hello world"), filename="plain.pdf", do_ocr=False)
+    assert r["fusion"]["risk_level"] == "clean"
+    assert r["fusion"]["inconclusive_reason"] is None
+
+
+def test_fusion_unit_failed_detector():
+    from document_module.fusion import fuse_document_risk
+    f = fuse_document_risk({"pdf": {"signals": [], "status": "failed"}})
+    assert f["risk_level"] == "inconclusive"
+    f2 = fuse_document_risk({"pdf": {"signals": [], "status": "completed"}})
+    assert f2["risk_level"] == "clean"
+
+
 def test_no_raw_content_retained():
     secret = "SUPERSECRET-TOKEN-12345"
     data = _docx([f"token is {secret}"])

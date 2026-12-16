@@ -6,6 +6,7 @@ Singleton pattern ensures the model is loaded once and reused.
 
 import os
 import json
+import threading
 
 import numpy as np
 from catboost import CatBoostClassifier
@@ -29,6 +30,7 @@ class MLPredictor:
     _instance = None
     _model = None
     _metrics = None
+    _load_lock = threading.Lock()
 
     def __new__(cls):
         if cls._instance is None:
@@ -39,7 +41,14 @@ class MLPredictor:
         """Load the CatBoost model from disk."""
         if self._model is not None:
             return
+        # OCI14 — inference now runs on worker threads; concurrent first
+        # requests must not double-load multi-hundred-MB weights.
+        with self._load_lock:
+            if self._model is not None:
+                return
+            self._load_model_unlocked()
 
+    def _load_model_unlocked(self):
         if not os.path.exists(MODEL_PATH):
             raise FileNotFoundError(
                 f"ML model not found at {MODEL_PATH}. "

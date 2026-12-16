@@ -135,3 +135,11 @@
 .phase2-panel code {
   font-size: 0.8rem;
 }
+
+/* M70 — small-viewport fixes */
+@media (max-width: 560px) {
+  .phase2-panel__row { flex-direction: column; gap: 0.2rem; }
+  .phase2-panel__label { min-width: 0; }
+  .phase2-panel__check { flex-direction: column; }
+  .phase2-panel__check input, .phase2-panel__check button { width: 100%; }
+}

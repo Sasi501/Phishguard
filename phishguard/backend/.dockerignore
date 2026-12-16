@@ -1,0 +1,36 @@
+# Keep the build context lean and reproducible.
+# Excludes dev venvs, caches, training artifacts and QA scripts — none are
+# needed at runtime. (~800 MB+ savings; see OCI02 report.)
+
+venv/
+venv_win/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Secrets — never bake into the image
+.env
+.env.*
+!.env.example
+
+# Training / eval artifacts (runtime models live in ml/, nlp/models/,
+# vision_module/models/, ensemble_module/, registry/)
+nlp/results/
+catboost_info/
+eval_data/
+benchmarks/
+
+# Dev-only QA scripts and local test suites
+qa_*.py
+test_db.py
+tests/
+scripts/
+
+# VCS / editor / OS noise
+.git/
+.gitignore
+*.log
+nul

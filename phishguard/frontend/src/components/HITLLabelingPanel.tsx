@@ -411,9 +411,18 @@ export default function HITLLabelingPanel() {
                         key={item.case_id || item.id || item.url}
                         className={selectedUrl === item.url ? 'hitl-table__row hitl-table__row--selected' : 'hitl-table__row'}
                         onClick={() => loadCaseEvidence(item)}
-                        style={{ cursor: 'pointer' }}
+                        aria-selected={selectedUrl === item.url}
                       >
-                        <td className="hitl-table__url" title={item.url}>{item.url}</td>
+                        <td className="hitl-table__url" title={item.url}>
+                          <button
+                            type="button"
+                            className="hitl-table__url-btn"
+                            onClick={(e) => { e.stopPropagation(); loadCaseEvidence(item) }}
+                            aria-label={`Review evidence for ${item.url}`}
+                          >
+                            {item.url}
+                          </button>
+                        </td>
                         <td>
                           <span className={`badge badge--${item.case_status || item.status}`}>
                             {item.case_status || item.status}

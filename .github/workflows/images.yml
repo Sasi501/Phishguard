@@ -1,0 +1,252 @@
+name: Build & scan images
+
+# Builds multi-arch (amd64+arm64) images to GHCR. Runs on develop/main pushes
+# and version tags. Production deploys (deploy.yml) pin the resulting digests.
+on:
+  push:
+    branches: [main, develop]
+    tags: ['v*']
+    paths: ['phishguard/**', '.github/workflows/images.yml']
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: 'Image tag override (default: derived from ref)'
+        required: false
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  REGISTRY: ghcr.io
+  BACKEND_IMAGE_NAME: ${{ github.repository }}/backend
+  FRONTEND_IMAGE_NAME: ${{ github.repository }}/frontend
+
+jobs:
+  resolve-version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - id: v
+        run: |
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            V="${GITHUB_REF_NAME#v}"
+          elif [[ "${{ github.ref_name }}" == "main" ]]; then
+            V="main-${GITHUB_SHA::7}"
+          elif [[ "${{ github.ref_name }}" == "develop" ]]; then
+            V="dev-${GITHUB_SHA::7}"
+          else
+            V="ci-${GITHUB_SHA::7}"
+          fi
+          V="${{ inputs.image_tag || V }}"
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "### Image version: \`$V\`" >> "$GITHUB_STEP_SUMMARY"
+
+  build-backend:
+    needs: resolve-version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build+push backend (${{ matrix.arch }})
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: phishguard/backend
+          platforms: linux/${{ matrix.arch }}
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.BACKEND_IMAGE_NAME }}:${{ needs.resolve-version.outputs.version }}-${{ matrix.arch }}
+            ${{ env.REGISTRY }}/${{ env.BACKEND_IMAGE_NAME }}:latest-${{ matrix.arch }}
+          build-args: |
+            MODELS_ARTIFACT_URL=${{ secrets.MODELS_ARTIFACT_URL }}
+            MODELS_ARTIFACT_SHA256=${{ secrets.MODELS_ARTIFACT_SHA256 }}
+          cache-from: type=gha,scope=backend-${{ matrix.arch }}
+          cache-to: type=gha,scope=backend-${{ matrix.arch }},mode=max
+      - name: Export digest
+        run: |
+          echo "${{ steps.build.outputs.digest }}" > "digest-${{ matrix.arch }}.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: backend-digest-${{ matrix.arch }}
+          path: digest-${{ matrix.arch }}.txt
+
+  build-frontend:
+    needs: resolve-version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build+push frontend (${{ matrix.arch }})
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: phishguard/frontend
+          platforms: linux/${{ matrix.arch }}
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.FRONTEND_IMAGE_NAME }}:${{ needs.resolve-version.outputs.version }}-${{ matrix.arch }}
+            ${{ env.REGISTRY }}/${{ env.FRONTEND_IMAGE_NAME }}:latest-${{ matrix.arch }}
+          cache-from: type=gha,scope=frontend-${{ matrix.arch }}
+          cache-to: type=gha,scope=frontend-${{ matrix.arch }},mode=max
+      - name: Export digest
+        run: |
+          echo "${{ steps.build.outputs.digest }}" > "digest-${{ matrix.arch }}.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frontend-digest-${{ matrix.arch }}
+          path: digest-${{ matrix.arch }}.txt
+
+  merge-manifest:
+    needs: [resolve-version, build-backend, build-frontend]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      backend_ref: ${{ steps.refs.outputs.backend_ref }}
+      frontend_ref: ${{ steps.refs.outputs.frontend_ref }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*-digest-*'
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Create multi-arch manifest lists
+        run: |
+          V="${{ needs.resolve-version.outputs.version }}"
+          for pair in "backend:${{ env.BACKEND_IMAGE_NAME }}" "frontend:${{ env.FRONTEND_IMAGE_NAME }}"; do
+            svc="${pair%%:*}"; name="${pair#*:}"
+            IMG="${{ env.REGISTRY }}/$name"
+            docker buildx imagetools create \
+              -t "$IMG:$V" -t "$IMG:latest" \
+              "$IMG:$V-amd64" "$IMG:$V-arm64"
+            echo "$svc manifest list created: $IMG:$V"
+          done
+      - name: Resolve deployable digest refs
+        id: refs
+        run: |
+          V="${{ needs.resolve-version.outputs.version }}"
+          # digest of the manifest list = what deploy pins (immutable)
+          BD=$(docker buildx imagetools inspect --raw \
+            "${{ env.REGISTRY }}/${{ env.BACKEND_IMAGE_NAME }}:$V" | sha256sum | cut -d' ' -f1)
+          FD=$(docker buildx imagetools inspect --raw \
+            "${{ env.REGISTRY }}/${{ env.FRONTEND_IMAGE_NAME }}:$V" | sha256sum | cut -d' ' -f1)
+          echo "backend_ref=${{ env.REGISTRY }}/${{ env.BACKEND_IMAGE_NAME }}@sha256:${BD}" >> "$GITHUB_OUTPUT"
+          echo "frontend_ref=${{ env.REGISTRY }}/${{ env.FRONTEND_IMAGE_NAME }}@sha256:${FD}" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Release \`$V\`"
+            echo "- backend: \`${{ env.REGISTRY }}/${{ env.BACKEND_IMAGE_NAME }}:$V\`"
+            echo "- frontend: \`${{ env.REGISTRY }}/${{ env.FRONTEND_IMAGE_NAME }}:$V\`"
+            echo "- backend digest: \`${BD:-unresolved}\`"
+            echo "- frontend digest: \`${FD:-unresolved}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  scan-and-smoke:
+    needs: [resolve-version, merge-manifest]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Pull amd64 images for scanning/smoke
+        run: |
+          V="${{ needs.resolve-version.outputs.version }}"
+          docker pull "${{ env.REGISTRY }}/${{ env.BACKEND_IMAGE_NAME }}:${V}-amd64"
+          docker pull "${{ env.REGISTRY }}/${{ env.FRONTEND_IMAGE_NAME }}:${V}-amd64"
+      - name: Trivy vulnerability scan (backend)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ env.REGISTRY }}/${{ env.BACKEND_IMAGE_NAME }}:${{ needs.resolve-version.outputs.version }}-amd64
+          format: table
+          exit-code: '1'
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+      - name: Trivy vulnerability scan (frontend)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ env.REGISTRY }}/${{ env.FRONTEND_IMAGE_NAME }}:${{ needs.resolve-version.outputs.version }}-amd64
+          format: table
+          exit-code: '1'
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+      - name: Smoke test backend image (amd64)
+        run: |
+          V="${{ needs.resolve-version.outputs.version }}"
+          docker run -d --name pg-smoke -p 18000:8000 \
+            "${{ env.REGISTRY }}/${{ env.BACKEND_IMAGE_NAME }}:${V}-amd64"
+          for i in $(seq 1 60); do
+            if curl -fsS --max-time 5 http://127.0.0.1:18000/api/health/ > /tmp/health.json 2>/dev/null; then break; fi
+            sleep 5
+          done
+          cat /tmp/health.json | python3 -m json.tool
+          python3 - <<'PY'
+          import json, sys
+          h = json.load(open('/tmp/health.json'))
+          engines = h.get('engines', {})
+          mandatory = ['url_ml','nlp','vision','domain','xai']
+          not_ready = [e for e in mandatory if not engines.get(e,{}).get('ready')]
+          assert h.get('status') == 'ok', 'health status not ok'
+          assert h.get('api_contract_version') == '1.0', 'api contract mismatch'
+          assert not not_ready, f'engines not ready: {not_ready}'
+          print('SMOKE PASS: all mandatory engines ready')
+          PY
+          # real inference check — NLP endpoint must return a score
+          curl -fsS --max-time 120 -X POST http://127.0.0.1:18000/api/analyze-text/ \
+            -H 'Content-Type: application/json' \
+            -d '{"text":"Congratulations! Your account has been compromised. Verify your password immediately at http://evil.example.com/login"}' \
+            | python3 -c "import sys,json; d=json.load(sys.stdin); print('analyze-text keys:', sorted(d.keys())[:8])"
+          docker rm -f pg-smoke
+      - name: Upload scan reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-reports-${{ github.sha }}
+          path: trivy-*.json
+          if-no-files-found: ignore

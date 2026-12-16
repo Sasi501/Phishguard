@@ -1,0 +1,185 @@
+name: Deploy to OCI
+
+# Controlled deployment to the Oracle Cloud VM over SSH.
+# - develop pushes  -> environment 'dev'   (no approval)
+# - main pushes/tags-> environment 'prod'  (required reviewers — configure
+#   in repo Settings > Environments > prod > Required reviewers)
+# Production deploys additionally require all CI checks on the commit.
+#
+# Required secrets (repo or environment scope):
+#   OCI_SSH_HOST, OCI_SSH_USER, OCI_SSH_PRIVATE_KEY, OCI_SSH_KNOWN_HOSTS
+# Optional: SLACK_WEBHOOK_URL (failure notifications)
+# The VM holds NO OCI API credentials — this pipeline can only reach the
+# existing VM over SSH and therefore cannot create paid resources.
+
+on:
+  push:
+    branches: [main, develop]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Target environment'
+        type: choice
+        options: [dev, prod]
+        default: dev
+      image_tag:
+        description: 'Image version tag (e.g. main-abc1234 or v1.2.3)'
+        required: true
+
+concurrency:
+  group: deploy-${{ github.event.inputs.environment || (github.ref == 'refs/heads/main' && 'prod' || 'dev') }}
+  cancel-in-progress: false   # never interrupt an in-flight deploy
+
+jobs:
+  gate:
+    name: Mandatory checks gate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: read
+    outputs:
+      env: ${{ steps.e.outputs.env }}
+      image_tag: ${{ steps.e.outputs.image_tag }}
+    steps:
+      - id: e
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            ENV="${{ inputs.environment }}"; TAG="${{ inputs.image_tag }}"
+          elif [ "${{ github.ref_type }}" = "tag" ] || [ "${{ github.ref_name }}" = "main" ]; then
+            ENV="prod"
+            TAG="${GITHUB_REF_NAME#v}"; [ -z "$TAG" ] && TAG="main-${GITHUB_SHA::7}"
+          else
+            ENV="dev"; TAG="dev-${GITHUB_SHA::7}"
+          fi
+          echo "env=$ENV" >> "$GITHUB_OUTPUT"
+          echo "image_tag=$TAG" >> "$GITHUB_OUTPUT"
+      - name: Wait for mandatory CI checks (up to 45 min)
+        if: github.event_name != 'workflow_dispatch'
+        run: |
+          SHA="${{ github.sha }}"
+          WANT='Backend regression tests|Frontend build + tests|Chrome extension unit tests'
+          for i in $(seq 1 90); do
+            gh api "repos/${{ github.repository }}/commits/$SHA/check-runs?per_page=100" \
+              > /tmp/checks.json 2>/dev/null || echo '{"check_runs":[]}' > /tmp/checks.json
+            python3 - <<'PY' > /tmp/verdict.txt
+          import json, re, sys
+          runs = json.load(open('/tmp/checks.json')).get('check_runs', [])
+          want = re.compile(r'Backend regression tests|Frontend build \+ tests|Chrome extension unit tests')
+          sel = [c for c in runs if want.search(c.get('name',''))]
+          done = [c for c in sel if c.get('status') == 'completed']
+          bad = [c['name'] for c in done if c.get('conclusion') != 'success']
+          print(f"{len(done)}/{len(sel)}")
+          if len(sel) >= 3 and len(done) >= 3:
+              if bad:
+                  print('FAIL:' + ','.join(bad)); sys.exit(0)
+              print('GREEN'); sys.exit(0)
+          print('WAIT')
+          PY
+            VERDICT=$(tail -1 /tmp/verdict.txt)
+            case "$VERDICT" in
+              GREEN) echo "all mandatory checks green"; exit 0;;
+              FAIL:*) echo "checks failed: ${VERDICT#FAIL:}"; exit 1;;
+            esac
+            echo "waiting for CI ($VERDICT)…"; sleep 30
+          done
+          echo "timed out waiting for CI checks"; exit 1
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  deploy:
+    name: Deploy ${{ needs.gate.outputs.env }} (${{ needs.gate.outputs.image_tag }})
+    needs: gate
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ needs.gate.outputs.env }}
+    permissions:
+      contents: read
+    env:
+      DEPLOY_PATH: ${{ vars.OCI_DEPLOY_PATH || '/opt/phishguard' }}
+      BACKEND_IMAGE: ghcr.io/${{ github.repository }}/backend:${{ needs.gate.outputs.image_tag }}
+      FRONTEND_IMAGE: ghcr.io/${{ github.repository }}/frontend:${{ needs.gate.outputs.image_tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure SSH (secrets never echoed)
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "${{ secrets.OCI_SSH_PRIVATE_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "${{ secrets.OCI_SSH_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+          ssh-keygen -y -f ~/.ssh/deploy_key > /dev/null  # validate key format
+      - name: Sync release scripts + checkout commit on VM
+        run: |
+          ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            ${{ secrets.OCI_SSH_USER }}@${{ secrets.OCI_SSH_HOST }} \
+            "cd '$DEPLOY_PATH' && git fetch --quiet origin && git checkout --quiet '${{ github.sha }}' && git submodule update --init --quiet 2>/dev/null || true"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Wait for release images to exist (up to 60 min)
+        run: |
+          for i in $(seq 1 120); do
+            if docker buildx imagetools inspect "$BACKEND_IMAGE" >/dev/null 2>&1 \
+               && docker buildx imagetools inspect "$FRONTEND_IMAGE" >/dev/null 2>&1; then
+              echo "images available"; exit 0
+            fi
+            sleep 30
+          done
+          echo "timed out waiting for $BACKEND_IMAGE / $FRONTEND_IMAGE"; exit 1
+      - name: Pre-deploy database backup
+        run: |
+          ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            ${{ secrets.OCI_SSH_USER }}@${{ secrets.OCI_SSH_HOST }} \
+            "cd '$DEPLOY_PATH/phishguard/deploy/oci' && ./release/pre_deploy_backup.sh"
+      - name: Deploy images
+        run: |
+          ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            ${{ secrets.OCI_SSH_USER }}@${{ secrets.OCI_SSH_HOST }} \
+            "cd '$DEPLOY_PATH/phishguard/deploy/oci' && \
+             BACKEND_IMAGE='$BACKEND_IMAGE' FRONTEND_IMAGE='$FRONTEND_IMAGE' \
+             ./release/deploy.sh"
+      - name: Verify release (health, engines, persistence, digests)
+        run: |
+          ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            ${{ secrets.OCI_SSH_USER }}@${{ secrets.OCI_SSH_HOST }} \
+            "cd '$DEPLOY_PATH/phishguard/deploy/oci' && \
+             EXPECTED_BACKEND_IMAGE='$BACKEND_IMAGE' \
+             EXPECTED_FRONTEND_IMAGE='$FRONTEND_IMAGE' \
+             python3 release/verify_release.py --strict-persistence"
+      - name: Record last-known-good
+        if: success()
+        run: |
+          ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            ${{ secrets.OCI_SSH_USER }}@${{ secrets.OCI_SSH_HOST }} \
+            "printf 'LAST_BACKEND=%s\nLAST_FRONTEND=%s\nLAST_TAG=%s\nLAST_DEPLOYED=%s\n' \
+             '$BACKEND_IMAGE' '$FRONTEND_IMAGE' '${{ needs.gate.outputs.image_tag }}' \
+             '\$(date -u +%FT%TZ)' | sudo tee /opt/phishguard-backups/last-known-good.env >/dev/null"
+      - name: Auto-rollback on verification failure
+        if: failure()
+        run: |
+          ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            ${{ secrets.OCI_SSH_USER }}@${{ secrets.OCI_SSH_HOST }} \
+            "cd '$DEPLOY_PATH/phishguard/deploy/oci' && ./release/rollback.sh" || true
+      - name: Notify on failure
+        if: failure()
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: |
+          if [ -n "$SLACK_WEBHOOK_URL" ]; then
+            curl -fsS -X POST "$SLACK_WEBHOOK_URL" -H 'Content-Type: application/json' \
+              -d "{\"text\":\":x: PhishGuard deploy FAILED — env=${{ needs.gate.outputs.env }} tag=${{ needs.gate.outputs.image_tag }} run=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}\"}"
+          fi
+      - name: Deployment summary
+        if: always()
+        run: |
+          {
+            echo "### Deploy ${{ job.status }}"
+            echo "- env: \`${{ needs.gate.outputs.env }}\`"
+            echo "- tag: \`${{ needs.gate.outputs.image_tag }}\`"
+            echo "- backend: \`$BACKEND_IMAGE\`"
+            echo "- commit: \`${{ github.sha }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

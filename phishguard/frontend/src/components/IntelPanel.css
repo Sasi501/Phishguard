@@ -58,9 +58,17 @@
   padding: 0.5rem 1rem;
   border-radius: 8px;
   border: none;
-  background: #3b82f6;
-  color: #fff;
   cursor: pointer;
+}
+
+.intel-panel__controls button.pg-btn--primary {
+  background: var(--pg-accent-strong, #0ea5e9);
+  color: #06121f;
+}
+
+.intel-panel__controls button:not(.pg-btn--primary) {
+  background: var(--pg-bg-hover, #1a2742);
+  color: var(--color-text, #e2e8f0);
 }
 
 .intel-panel__controls button:disabled {

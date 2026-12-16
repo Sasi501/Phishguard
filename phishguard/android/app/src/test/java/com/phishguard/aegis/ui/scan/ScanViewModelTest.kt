@@ -106,4 +106,61 @@ class ScanViewModelTest {
         advanceUntilIdle()
         assertEquals("Cannot reach the backend.", vm.state.value.error)
     }
+
+    // ── M78: bounded-call reliability ─────────────────────────────────────
+
+    @Test
+    fun `timeout error surfaces message and loading resets`() = runTest {
+        val gateway = FakeGateway(
+            scanResult = ApiResult.Error(
+                "Request timed out. Check your connection and try again.",
+                com.phishguard.aegis.data.ApiErrorKind.TIMEOUT,
+            ),
+        )
+        val vm = ScanViewModel(gateway)
+        vm.onUrlChange("https://a.example")
+        vm.scan { _, _, _ -> }
+        advanceUntilIdle()
+        assertEquals(
+            "Request timed out. Check your connection and try again.",
+            vm.state.value.error,
+        )
+        assertTrue(!vm.state.value.loading)
+    }
+
+    @Test
+    fun `error result does not invoke onResult callback`() = runTest {
+        val gateway = FakeGateway(
+            scanResult = ApiResult.Error("down", com.phishguard.aegis.data.ApiErrorKind.NETWORK),
+        )
+        val vm = ScanViewModel(gateway)
+        vm.onUrlChange("https://a.example")
+        var called = false
+        vm.scan { _, _, _ -> called = true }
+        advanceUntilIdle()
+        assertTrue(!called)
+        assertTrue(!vm.state.value.loading)
+    }
+
+    @Test
+    fun `retry after failure submits a fresh request and succeeds`() = runTest {
+        val gateway = FakeGateway(
+            scanResult = ApiResult.Error("down", com.phishguard.aegis.data.ApiErrorKind.NETWORK),
+        )
+        val vm = ScanViewModel(gateway)
+        vm.onUrlChange("https://a.example")
+        vm.scan { _, _, _ -> }
+        advanceUntilIdle()
+        assertEquals(1, gateway.scanCalls.size)
+        assertTrue(vm.state.value.error != null)
+
+        // Connectivity restored — same URL must produce a brand-new call.
+        gateway.scanResult = ApiResult.Success(AnalyzeResponse())
+        vm.scan { _, _, _ -> }
+        advanceUntilIdle()
+        assertEquals(2, gateway.scanCalls.size)
+        assertEquals("https://a.example", gateway.scanCalls[1])
+        assertTrue(vm.state.value.error == null)
+        assertTrue(!vm.state.value.loading)
+    }
 }

@@ -79,6 +79,16 @@ def fuse_document_risk(detectors: dict[str, Optional[dict]],
     medium = [f for f in factors if f["severity"] == "medium"]
     low = [f for f in factors if f["severity"] in ("low", "info")]
 
+    # Detector-status awareness: when every content detector failed or was
+    # unavailable, zero signals means "could not assess" — not "clean".
+    statuses = [(res or {}).get("status") for res in detectors.values()]
+    assessable = {"completed", "completed_empty"}
+    no_assessable = (
+        bool(statuses)
+        and not any(s in assessable for s in statuses)
+        and any(s in ("failed", "error", "unavailable") for s in statuses)
+    )
+
     if any(f["signal"].startswith(("pdf_javascript", "pdf_launch",
                                    "docx_vba", "xlsx_vba", "qr_dangerous"))
            for f in high):
@@ -87,6 +97,8 @@ def fuse_document_risk(detectors: dict[str, Optional[dict]],
     elif len(high) >= 2 or (high and medium) or risky_urls >= 2:
         risk_level = "suspicious"
     elif high or medium or risky_urls:
+        risk_level = "inconclusive"
+    elif not factors and no_assessable:
         risk_level = "inconclusive"
     elif low:
         risk_level = "clean"
@@ -100,6 +112,9 @@ def fuse_document_risk(detectors: dict[str, Optional[dict]],
         "risk_level": risk_level,
         "risk_index": round(risk_index, 4),
         "confidence": confidence,
+        "inconclusive_reason": (
+            "no detector completed analysis" if no_assessable else None
+        ),
         "category_scores": category_scores,
         "factors": factors,
         "verdict_note": (

@@ -154,7 +154,10 @@ def extract_features(url: str) -> dict:
         parsed = urlparse("http://invalid.url")
 
     hostname = parsed.netloc.lower() if parsed.netloc else ""
-    path = parsed.path if parsed.path else ""
+    # Canonicalise empty path to "/" — the training corpus only contains
+    # URLs with a path component, so bare-domain inputs ("https://example.com")
+    # are out-of-distribution and score ~0.98 phishing (M41 defect R1).
+    path = parsed.path if parsed.path else "/"
     query = parsed.query if parsed.query else ""
     url_lower = url.lower()
 

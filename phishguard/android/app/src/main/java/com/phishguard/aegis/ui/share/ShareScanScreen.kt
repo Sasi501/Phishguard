@@ -133,24 +133,29 @@ class ShareScanViewModel(
         // Set loading synchronously so a rapid second tap cannot double-submit.
         _state.value = _state.value.copy(loading = true, error = null)
         viewModelScope.launch {
-            if (deep) {
-                when (val r = repo.deepScan(sel.target)) {
-                    is ApiResult.Success -> {
-                        notifier.onDeepResult(sel.target, r.data, r.historyId)
-                        onDeep(sel.display, sel.target, r.data)
+            try {
+                if (deep) {
+                    when (val r = repo.deepScan(sel.target)) {
+                        is ApiResult.Success -> {
+                            notifier.onDeepResult(sel.target, r.data, r.historyId)
+                            onDeep(sel.display, sel.target, r.data)
+                        }
+                        is ApiResult.Error -> _state.value = _state.value.copy(error = r.message)
                     }
-                    is ApiResult.Error -> _state.value = _state.value.copy(error = r.message)
-                }
-            } else {
-                when (val r = repo.scan(sel.target)) {
-                    is ApiResult.Success -> {
-                        notifier.onScanResult(sel.target, r.data, r.historyId)
-                        onScan(sel.display, sel.target, r.data)
+                } else {
+                    when (val r = repo.scan(sel.target)) {
+                        is ApiResult.Success -> {
+                            notifier.onScanResult(sel.target, r.data, r.historyId)
+                            onScan(sel.display, sel.target, r.data)
+                        }
+                        is ApiResult.Error -> _state.value = _state.value.copy(error = r.message)
                     }
-                    is ApiResult.Error -> _state.value = _state.value.copy(error = r.message)
                 }
+            } finally {
+                // M78 — loading must reset on success, error, timeout AND
+                // coroutine cancellation so the button can never wedge.
+                _state.value = _state.value.copy(loading = false)
             }
-            _state.value = _state.value.copy(loading = false)
         }
     }
 

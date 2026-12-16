@@ -209,3 +209,19 @@
   background: rgba(255, 255, 255, 0.04);
   margin: 0;
 }
+
+/* M70 — small-viewport fixes */
+@media (max-width: 560px) {
+  .email-panel__grid { grid-template-columns: 1fr; }
+  .email-panel__controls { flex-direction: column; align-items: stretch; }
+  .email-panel__controls input[type="file"],
+  .email-panel__controls button { width: 100%; }
+}
+.email-panel__table-wrap, .email-panel__section { min-width: 0; }
+.email-panel__section { overflow-x: auto; }
+.email-panel__table { min-width: 460px; }
+@media (max-width: 560px) {
+  .email-panel { padding: 1rem; margin: 0.75rem auto; min-width: 0; }
+  .email-panel__controls input[type="file"] { min-width: 0; width: 100%; }
+  .email-panel__section { padding: 0; }
+}

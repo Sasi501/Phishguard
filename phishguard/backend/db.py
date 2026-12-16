@@ -98,6 +98,17 @@ def verify_password(password: str, stored_hash: str) -> bool:
 
 # ── Connection ─────────────────────────────────────────────────────────────────
 
+# OCI15 — database name is configurable so tests can use an isolated
+# database (e.g. MONGO_DB_NAME=phishguard_test) without touching the
+# production dataset. Defaults preserve existing behaviour.
+DB_NAME = (os.environ.get("MONGO_DB_NAME")
+           or os.environ.get("DB_NAME") or "phishguard")
+
+
+def _db_handle(client: AsyncIOMotorClient):
+    return client[DB_NAME]
+
+
 def _try_create_client() -> AsyncIOMotorClient | None:
     """Attempt to create a new Motor client. Returns the client or None."""
     mongo_uri = os.environ.get("MONGODB_URI", "mongodb://localhost:27017")
@@ -106,7 +117,12 @@ def _try_create_client() -> AsyncIOMotorClient | None:
             mongo_uri,
             tlsCAFile=certifi.where(),
             tlsAllowInvalidCertificates=_ALLOW_INVALID_CERTS,
-            serverSelectionTimeoutMS=500,
+            # OCI15 — 500 ms was too short for Atlas: SRV DNS + TLS + replica
+            # set discovery routinely needs 1–3 s on a cold client, which made
+            # the first query after startup (and every reset_db_client) fail
+            # with ServerSelectionTimeoutError. 5 s default; override via env.
+            serverSelectionTimeoutMS=int(os.environ.get(
+                "MONGODB_SERVER_SELECTION_TIMEOUT_MS", "5000")),
         )
         logger.info("MongoDB client created (TLS validation: %s).", not _ALLOW_INVALID_CERTS)
         return client
@@ -129,7 +145,7 @@ def get_db():
 
     if _db_client is not None:
         try:
-            return _db_client.phishguard
+            return _db_handle(_db_client)
         except Exception:
             # Client became unusable (e.g. process fork); reset and try below.
             _db_client = None
@@ -149,17 +165,31 @@ def get_db():
     _db_client = client
     _connect_failed = False
     try:
-        return _db_client.phishguard
+        return _db_handle(_db_client)
     except Exception:
         return None
 
 
 def reset_db_client() -> None:
-    """Force-reset the cached client (used in tests and after critical errors)."""
+    """Force-reset the cached client (used in tests and after critical errors).
+
+    OCI15 — also best-effort closes the old client so a Motor instance bound
+    to a dead event loop (e.g. a finished pytest-asyncio loop) cannot leak
+    sockets or poison the next ``get_db()`` call.
+    """
     global _db_client, _connect_failed, _last_connect_attempt
+    old = _db_client
     _db_client = None
     _connect_failed = False
     _last_connect_attempt = 0.0
+    if old is not None:
+        try:
+            delegate = getattr(old, "delegate", old)
+            close = getattr(delegate, "close", None)
+            if callable(close):
+                close()
+        except Exception:
+            pass
 
 
 # ── Persistence mode & health (M38) ───────────────────────────────────────────
@@ -176,9 +206,16 @@ def persistence_mode() -> str:
     return "strict" if mode in ("strict", "required", "production") else "auto"
 
 
-async def ping_db(timeout: float = 0.5) -> bool:
-    """True when MongoDB answers a ping within *timeout* seconds."""
+async def ping_db(timeout: float = None) -> bool:
+    """True when MongoDB answers a ping within *timeout* seconds.
+
+    OCI15 — the default must exceed cold server-selection time (Atlas SRV +
+    TLS discovery); 0.5 s produced false 'degraded' health reports while the
+    cluster was actually reachable.
+    """
     import asyncio
+    if timeout is None:
+        timeout = float(os.environ.get("MONGO_PING_TIMEOUT_SECONDS", "3"))
     db = get_db()
     if db is None:
         return False

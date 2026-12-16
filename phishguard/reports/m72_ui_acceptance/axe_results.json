@@ -1,0 +1,21 @@
+{
+ "panels": {
+  "command_center": [],
+  "global_dashboard": [],
+  "email_intelligence": [],
+  "threat_intelligence": [],
+  "early_warning": [],
+  "investigations": [],
+  "soc_incidents": [],
+  "threat_hunting": [],
+  "campaigns": [],
+  "relation_graph": [],
+  "deep_scan": [],
+  "scan_analytics": [],
+  "model_evaluation": [],
+  "registry": [],
+  "hitl_review": [],
+  "compliance_audit": []
+ },
+ "console_errors": []
+}

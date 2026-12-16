@@ -6,16 +6,45 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: calc(var(--nav-height) + 2rem) 1.5rem 3rem;
+  padding: 1.75rem 1.5rem 3rem;
   gap: 2rem;
   min-height: 100vh;
   width: 100%;
+  max-width: 1440px;
+  margin: 0 auto;
   box-sizing: border-box;
-  transition: padding-top 0.25s ease;
 }
 
-.app-main--advanced {
-  padding-top: calc(var(--nav-height) + 4.5rem);
+/* M68 — fixed left sidebar offsets main content and footer */
+.pg-sidebar ~ .app-main {
+  margin: 0 0 0 calc(var(--pg-sidebar-w) + 1.5rem);
+  width: calc(100% - var(--pg-sidebar-w) - 3rem);
+  padding-top: 1.75rem;
+}
+.pg-sidebar--collapsed ~ .app-main {
+  margin-left: calc(var(--pg-sidebar-w-collapsed) + 1.5rem);
+  width: calc(100% - var(--pg-sidebar-w-collapsed) - 3rem);
+}
+.pg-sidebar ~ .footer {
+  margin-left: var(--pg-sidebar-w);
+  width: calc(100% - var(--pg-sidebar-w));
+}
+.pg-sidebar--collapsed ~ .footer {
+  margin-left: var(--pg-sidebar-w-collapsed);
+  width: calc(100% - var(--pg-sidebar-w-collapsed));
+}
+@media (max-width: 900px) {
+  .pg-sidebar ~ .app-main,
+  .pg-sidebar--collapsed ~ .app-main {
+    margin-left: calc(var(--pg-sidebar-w-collapsed) + 1rem);
+    width: calc(100% - var(--pg-sidebar-w-collapsed) - 2rem);
+    padding: 1rem 1rem 3rem;
+  }
+  .pg-sidebar ~ .footer,
+  .pg-sidebar--collapsed ~ .footer {
+    margin-left: var(--pg-sidebar-w-collapsed);
+    width: calc(100% - var(--pg-sidebar-w-collapsed));
+  }
 }
 
 /* ---------------------------------------------------------------------------
@@ -152,4 +181,12 @@
   border-radius: 8px;
   border: 1px solid var(--glass-border);
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4);
+}
+
+/* M70 — flex items must not exceed the main column width; inner wide
+   content (tables, inputs) scrolls inside panel-level wrappers instead of
+   pushing the page wider than the viewport. */
+.app-main > * {
+  max-width: 100%;
+  min-width: 0;
 }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import CopyButton from './CopyButton'
 import './CampaignPanel.css'
 
 interface CampaignSummary {
@@ -217,6 +218,7 @@ export default function CampaignPanel() {
                     <li key={obs.observation_id ?? obs.url} className="campaign-panel__member">
                       <div className="campaign-panel__member-head">
                         <code>{obs.domain ?? obs.hostname ?? obs.url}</code>
+                        <CopyButton text={String(obs.domain ?? obs.hostname ?? obs.url ?? '')} ariaLabel="Copy domain" />
                         <span>{obs.brand_tokens?.length ? `brands: ${obs.brand_tokens.join(', ')}` : ''}</span>
                       </div>
                       <div className="campaign-panel__member-meta">

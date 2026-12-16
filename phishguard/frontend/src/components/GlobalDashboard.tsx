@@ -215,6 +215,38 @@ export default function GlobalDashboard() {
       {error && <p className="soc-error">{error}</p>}
 
       {data && (
+        <>
+        <div className="dash-kpis">
+          <div className="pg-stat dash-kpi">
+            <div className="pg-stat__label">Detections ({data.range})</div>
+            <div className="pg-stat__value">{det?.total ?? 0}</div>
+            <div className="pg-stat__hint">investigations in range</div>
+          </div>
+          <div className="pg-stat dash-kpi">
+            <div className="pg-stat__label">Open incidents</div>
+            <div className="pg-stat__value" style={{ color: (inc?.open_backlog ?? 0) > 0 ? 'var(--pg-warning)' : undefined }}>
+              {inc?.open_backlog ?? 0}
+            </div>
+            <div className="pg-stat__hint">{inc?.in_range ?? 0} created in range</div>
+          </div>
+          <div className="pg-stat dash-kpi">
+            <div className="pg-stat__label">Campaigns</div>
+            <div className="pg-stat__value">{camp?.distinct_campaigns ?? 0}</div>
+            <div className="pg-stat__hint">{camp?.observations ?? 0} observations</div>
+          </div>
+          <div className="pg-stat dash-kpi">
+            <div className="pg-stat__label">Emerging threats</div>
+            <div className="pg-stat__value" style={{ color: (em?.total ?? 0) > 0 ? 'var(--pg-accent)' : undefined }}>
+              {em?.total ?? 0}
+            </div>
+            <div className="pg-stat__hint">candidates under evaluation</div>
+          </div>
+          <div className="pg-stat dash-kpi">
+            <div className="pg-stat__label">Intel indicators</div>
+            <div className="pg-stat__value">{intel?.summary?.indicators_indexed ?? '—'}</div>
+            <div className="pg-stat__hint">normalized, deduplicated</div>
+          </div>
+        </div>
         <div className="dash-grid">
           {/* Detections */}
           <Section title="Threat detections" unavailable={det?.available === false ? det.reason : undefined}>
@@ -382,6 +414,7 @@ export default function GlobalDashboard() {
             )}
           </Section>
         </div>
+        </>
       )}
 
       {!data && !loading && !error && (

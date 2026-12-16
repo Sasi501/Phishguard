@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import CopyButton from './CopyButton'
 import './GraphPanel.css'
 
 interface GraphNode {
@@ -143,7 +144,7 @@ export default function GraphPanel() {
       {error && <div className="graph-panel__empty">{error}</div>}
 
       {investigation && (
-        <div className="graph-panel__results">
+        <div className="graph-panel__results" aria-live="polite">
           {!investigation.center_found && (
             <div className="graph-panel__empty">
               No graph data for this entity yet — run a Deep Scan first to ingest observations.
@@ -183,14 +184,21 @@ export default function GraphPanel() {
                     {relEdges.slice(0, 25).map(e => (
                       <li key={e._id}>
                         <code>{nodeLabel(e.src)}</code>
+                        <CopyButton text={nodeLabel(e.src)} ariaLabel={`Copy ${nodeLabel(e.src)}`} />
                         <span className="graph-panel__arrow"> → </span>
                         <code>{nodeLabel(e.dst)}</code>
+                        <CopyButton text={nodeLabel(e.dst)} ariaLabel={`Copy ${nodeLabel(e.dst)}`} />
                         <span className={`graph-badge ${CONF_CLASS[e.confidence || ''] || ''}`}>
                           {e.confidence || 'unknown'}
                         </span>
                         {edgeLabel(e) && <span className="graph-panel__muted"> {edgeLabel(e)}</span>}
                       </li>
                     ))}
+                    {relEdges.length > 25 && (
+                      <li className="graph-panel__muted">
+                        … {relEdges.length - 25} more {rel} relationship{relEdges.length - 25 === 1 ? '' : 's'} not shown
+                      </li>
+                    )}
                   </ul>
                 </div>
               ))}

@@ -161,14 +161,19 @@ class QrScanViewModel(
         if (s.scanning) return
         _state.value = s.copy(scanning = true, error = null)
         viewModelScope.launch {
-            when (val r = repo.scan(url.target)) {
-                is ApiResult.Success -> {
-                    notifier.onScanResult(url.target, r.data, r.historyId)
-                    onResult(url.display, url.target, r.data)
+            try {
+                when (val r = repo.scan(url.target)) {
+                    is ApiResult.Success -> {
+                        notifier.onScanResult(url.target, r.data, r.historyId)
+                        onResult(url.display, url.target, r.data)
+                    }
+                    is ApiResult.Error -> _state.value = _state.value.copy(error = r.message)
                 }
-                is ApiResult.Error -> _state.value = _state.value.copy(error = r.message)
+            } finally {
+                // M78 — scanning must reset on success, error, timeout AND
+                // coroutine cancellation so the button can never wedge.
+                _state.value = _state.value.copy(scanning = false)
             }
-            _state.value = _state.value.copy(scanning = false)
         }
     }
 

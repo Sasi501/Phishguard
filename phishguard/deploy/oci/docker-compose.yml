@@ -1,0 +1,164 @@
+# PhishGuard — OCI Always-Free production stack (single VM).
+# Services: backend (FastAPI+ML), mongo (persistence), frontend (nginx SPA+/api proxy),
+#           caddy (TLS edge, optional profile "tls").
+#
+# Usage:
+#   cp .env.example .env   # fill secrets
+#   docker compose up -d --build                 # HTTP on 127.0.0.1:8080 (SSH-tunnel for access)
+#   docker compose --profile tls up -d --build   # public HTTPS via Caddy on 80/443
+#
+# Only loopback:8080 (dev) or caddy:80/443 (tls) is reachable. backend and
+# mongo are never published — internal bridge network only.
+
+name: phishguard
+
+services:
+  mongo:
+    image: mongo:8.0
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER:?set in .env}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?set in .env}
+      MONGO_INITDB_DATABASE: ${MONGO_DB:-phishguard}
+    volumes:
+      - mongo-data:/data/db
+    networks: [internal]
+    healthcheck:
+      # OCI15 — authenticate the ping: once auth is enabled (fresh volume
+      # init via MONGO_INITDB_*), an unauthenticated ping is not guaranteed.
+      test: ["CMD-SHELL", "mongosh --quiet -u \"$$MONGO_INITDB_ROOT_USERNAME\" -p \"$$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin --eval 'db.adminCommand({ping:1}).ok'"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    deploy:
+      resources:
+        limits: { memory: 1G, cpus: "1.0" }
+        reservations: { memory: 512M }
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID, DAC_OVERRIDE, FOWNER]
+
+  backend:
+    build:
+      context: ../../backend
+    image: ${BACKEND_IMAGE:-phishguard-backend:oci03}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      MONGODB_URI: mongodb://${MONGO_ROOT_USER}:${MONGO_ROOT_PASSWORD}@mongo:27017/${MONGO_DB:-phishguard}?authSource=admin
+      # All cache/state writes redirected to tmpfs-backed /tmp (read_only fs)
+      XDG_CACHE_HOME: /tmp/.cache
+      MPLCONFIGDIR: /tmp/.mpl
+      HF_HOME: /data/hf-cache
+      PYTHONDONTWRITEBYTECODE: "1"
+      PHASE2_PERSISTENCE_MODE: ${PHASE2_PERSISTENCE_MODE:-auto}
+      SCREENSHOT_ENABLED: ${SCREENSHOT_ENABLED:-0}
+      TRUSTED_HOSTS: ${TRUSTED_HOSTS:-}
+      RATE_LIMIT_WINDOW: ${RATE_LIMIT_WINDOW:-60}
+      RATE_LIMIT_REQUESTS: ${RATE_LIMIT_REQUESTS:-60}
+      # OCI14 — bounded inference queue + cache controls
+      SCAN_MAX_CONCURRENT: ${SCAN_MAX_CONCURRENT:-4}
+      SCAN_QUEUE_MAX: ${SCAN_QUEUE_MAX:-16}
+      SCAN_QUEUE_WAIT_SECONDS: ${SCAN_QUEUE_WAIT_SECONDS:-15}
+      SCAN_CACHE_TTL_SECONDS: ${SCAN_CACHE_TTL_SECONDS:-300}
+      SCAN_CACHE_MAX_ENTRIES: ${SCAN_CACHE_MAX_ENTRIES:-512}
+      SCAN_CACHE_MAX_BYTES: ${SCAN_CACHE_MAX_BYTES:-67108864}
+      SCAN_CACHE_SENSITIVE: ${SCAN_CACHE_SENSITIVE:-0}
+      SCAN_CACHE_VISION: ${SCAN_CACHE_VISION:-1}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+      # Optional integrations — set in .env; empty disables gracefully
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_API_KEYS: ${GEMINI_API_KEYS:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-}
+      ADMIN_API_KEY: ${ADMIN_API_KEY:?set in .env}
+      APP_SECRET_KEY: ${APP_SECRET_KEY:?set in .env}
+      REDIS_URL: ${REDIS_URL:-}
+    volumes:
+      - registry-data:/app/registry/models
+      - hf-cache:/data/hf-cache
+    networks: [internal]
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+    depends_on:
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health/', timeout=8).status==200 else 1)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 180s
+    stop_grace_period: 90s
+    deploy:
+      resources:
+        limits: { memory: 4G, cpus: "1.75" }
+        reservations: { memory: 1G }
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+
+  frontend:
+    build:
+      context: ../../frontend
+    image: ${FRONTEND_IMAGE:-phishguard-frontend:oci03}
+    restart: unless-stopped
+    networks: [internal]
+    depends_on:
+      backend:
+        condition: service_healthy
+    # Loopback-only publish: use SSH tunnel (ssh -L 8080:127.0.0.1:8080)
+    # or enable the tls profile for public HTTPS.
+    ports:
+      - "127.0.0.1:${HTTP_PORT:-8080}:80"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits: { memory: 256M, cpus: "0.5" }
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    profiles: ["tls"]
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"   # HTTP/3
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env for TLS mode}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks: [internal]
+    depends_on:
+      frontend:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits: { memory: 256M, cpus: "0.5" }
+    security_opt: [no-new-privileges:true]
+
+networks:
+  internal:
+    driver: bridge
+    # outbound internet required: URL scans fetch targets, HF model
+    # download (first multilingual scan), optional threat-intel feeds.
+
+volumes:
+  mongo-data:
+  registry-data:
+  hf-cache:
+  caddy-data:
+  caddy-config:

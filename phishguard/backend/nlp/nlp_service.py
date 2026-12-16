@@ -6,6 +6,7 @@ Routes text to the correct model based on detected language:
 """
 import os
 import logging
+import threading
 
 NLP_DIR = os.path.dirname(os.path.abspath(__file__))
 MODEL_DIR = os.path.join(NLP_DIR, "models")
@@ -30,6 +31,7 @@ class MultilingualNLPService:
     """Zero-shot phishing classifier using XLM-RoBERTa — works for 100+ languages."""
     _instance = None
     _pipeline = None
+    _load_lock = threading.Lock()
 
     def __new__(cls):
         if cls._instance is None:
@@ -39,12 +41,24 @@ class MultilingualNLPService:
     def _load(self):
         if self._pipeline is not None:
             return
+        # OCI14 — serialize first-load across inference worker threads.
+        with self._load_lock:
+            if self._pipeline is not None:
+                return
+            self._load_unlocked()
+
+    def _load_unlocked(self):
         try:
             from transformers import pipeline
             logger.info("[PhishGuard NLP] Loading XLM-RoBERTa zero-shot pipeline...")
+            # Pinned immutable revision (OCI13): unpinned `main` allowed silent
+            # model substitution on first download. sha = repo commit
+            # b227ee8435ceadfa86dc1368a34254e2838bf242 (verified 2026-10-16,
+            # MIT licence). Bump deliberately, never implicitly.
             self._pipeline = pipeline(
                 "zero-shot-classification",
                 model="joeddav/xlm-roberta-large-xnli",
+                revision="b227ee8435ceadfa86dc1368a34254e2838bf242",
                 device=-1,   # CPU
             )
             logger.info("[PhishGuard NLP] XLM-RoBERTa loaded.")
@@ -119,6 +133,7 @@ class NLPService:
     _instance = None
     _model = None
     _tokenizer = None
+    _load_lock = threading.Lock()
 
     def __new__(cls):
         if cls._instance is None:
@@ -128,6 +143,13 @@ class NLPService:
     def _load_model(self):
         if self._model is not None and self._tokenizer is not None:
             return
+        # OCI14 — serialize first-load across inference worker threads.
+        with self._load_lock:
+            if self._model is not None and self._tokenizer is not None:
+                return
+            self._load_model_unlocked()
+
+    def _load_model_unlocked(self):
         if not os.path.exists(MODEL_DIR):
             raise FileNotFoundError(
                 f"NLP model not found at {MODEL_DIR}. Run train_nlp.py first."

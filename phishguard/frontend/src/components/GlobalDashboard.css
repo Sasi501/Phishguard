@@ -110,3 +110,13 @@
     font-size: 0.72rem;
   }
 }
+
+/* M69 — KPI command strip */
+.dash-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+}
+.dash-kpi { padding: 12px 14px; }
+.dash-kpi .pg-stat__value { font-size: 22px; }

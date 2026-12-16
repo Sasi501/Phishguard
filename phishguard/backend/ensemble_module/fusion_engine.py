@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 import joblib
@@ -799,7 +800,11 @@ async def calculate_ensemble_score(
     # 1. URL ML Engine (Module 1)
     if ML_READY and url:
         try:
-            ml_result = _engine_callable('predict_url', _ml_service)(url)
+            # OCI14 — CPU/network-bound engine work must not block the
+            # event loop; run on a worker thread (bounded by the caller's
+            # scan semaphore).
+            ml_result = await asyncio.to_thread(
+                _engine_callable('predict_url', _ml_service), url)
             if ml_result:
                 ml_score = _valid_engine_score(ml_result.get('ml_score'))
                 if ml_score is not None:
@@ -833,7 +838,9 @@ async def calculate_ensemble_score(
     if DOMAIN_READY and url:
         try:
             # Enable HTML capture when Guardian is available (for credential analysis)
-            domain_res = _engine_callable('analyze_domain', _domain_service)(url, include_html=GUARDIAN_READY)
+            domain_res = await asyncio.to_thread(
+                _engine_callable('analyze_domain', _domain_service),
+                url, include_html=GUARDIAN_READY)
             if domain_res:
                 domain_result = domain_res
                 redirect_analysis = domain_res.get('redirect_analysis', redirect_analysis)
@@ -946,7 +953,9 @@ async def calculate_ensemble_score(
     # 3. Vision Engine (Module 3)
     if VISION_READY and image_bytes:
         try:
-            vision_result = _engine_callable('analyze_image_with_vision', _vision_service)(image_bytes)
+            vision_result = await asyncio.to_thread(
+                _engine_callable('analyze_image_with_vision', _vision_service),
+                image_bytes)
             if vision_result:
                 vision_score = _valid_engine_score(vision_result.get('vision_score'))
                 if vision_score is not None:
@@ -1010,7 +1019,8 @@ async def calculate_ensemble_score(
     # 4. NLP Engine (Module 2)
     if NLP_READY and text:
         try:
-            nlp_result = _engine_callable('analyze_text_with_nlp', _nlp_service)(text)
+            nlp_result = await asyncio.to_thread(
+                _engine_callable('analyze_text_with_nlp', _nlp_service), text)
             if nlp_result:
                 nlp_score = _valid_engine_score(nlp_result.get('nlp_score'))
                 if nlp_score is not None:

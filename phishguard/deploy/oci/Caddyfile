@@ -1,0 +1,21 @@
+# PhishGuard TLS edge — Caddy terminates HTTPS and proxies everything to the
+# frontend nginx (which itself proxies /api/* to the backend).
+# Caddy obtains & auto-renews a Let's Encrypt certificate for {$DOMAIN}.
+
+{$DOMAIN} {
+	reverse_proxy frontend:80 {
+		# Scans can be slow on CPU-bound inference
+		transport http {
+			read_timeout 120s
+			write_timeout 120s
+		}
+	}
+
+	# Security headers at the edge (nginx sets its own too; harmless dup)
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+
+	encode zstd gzip
+}

@@ -2,46 +2,97 @@ name: CI
 
 on:
   push:
-    paths:
-      - 'phishguard/**'
+    branches: [main, develop]
+    paths: ['phishguard/**', '.github/workflows/**']
   pull_request:
-    paths:
-      - 'phishguard/**'
+    branches: [main, develop]
+    paths: ['phishguard/**', '.github/workflows/**']
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   backend-tests:
-    name: Backend unit tests
+    name: Backend regression tests
     runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v4
-        with:
-          python-version: '3.10'
-
-      - name: Cache pip
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/pip
-          key: ${{ runner.os }}-pip-${{ hashFiles('**/phishguard/backend/**') }}
-          restore-keys: |
-            ${{ runner.os }}-pip-
-
-      - name: Install minimal test dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install requests selenium webdriver-manager tldextract python-whois
-
-      - name: Run backend unit tests
+    defaults:
+      run:
         working-directory: phishguard/backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: phishguard/backend/requirements-lock.txt
+      - name: Install locked production deps
+        run: pip install --no-cache-dir -r requirements-lock.txt
+      - name: Model manifest integrity (tracked artifacts)
         run: |
-          python -m unittest discover -v ../phishguard/backend/tests || true
-
-      - name: Upload test results
+          python - <<'PY'
+          import hashlib, json, os
+          man = json.load(open('MODEL_MANIFEST.json'))
+          root = '..'
+          bad = []
+          for m in man['models']:
+              p = os.path.join(root, m['path'])
+              if not os.path.exists(p):
+                  continue  # gitignored artifacts verified at image build
+              if hashlib.sha256(open(p,'rb').read()).hexdigest() != m['sha256']:
+                  bad.append(m['path'])
+          assert not bad, f'manifest mismatch: {bad}'
+          print('manifest OK')
+          PY
+      - name: Pytest suite
+        run: python -m pytest tests -x -q
+      - name: Upload test logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: backend-tests-logs
-          path: phishguard/backend
+          name: backend-test-logs-${{ github.sha }}
+          path: phishguard/backend/test-results.xml
+          if-no-files-found: ignore
+
+  frontend:
+    name: Frontend build + tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: phishguard/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: phishguard/frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run test:status
+      - run: npm run build
+
+  extension-tests:
+    name: Chrome extension unit tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: phishguard/extension
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm test
+
+  secret-scan:
+    name: Secret scanning (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

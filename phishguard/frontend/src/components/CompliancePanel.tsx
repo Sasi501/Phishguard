@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import CopyButton from './CopyButton'
 import './SocPanel.css'
 
 /* M52 — Enterprise compliance & audit intelligence dashboard.
@@ -258,7 +259,7 @@ export default function CompliancePanel() {
             <tbody>
               {exports.map(e => (
                 <tr key={e.export_id}>
-                  <td>{e.export_id}</td><td>{e.kind}</td><td>{e.item_count}</td>
+                  <td>{e.export_id} <CopyButton text={e.export_id} ariaLabel="Copy export ID" /></td><td>{e.kind}</td><td>{e.item_count}</td>
                   <td>{new Date(e.generated_at * 1000).toLocaleString()}</td>
                   <td><code>{e.sha256.slice(0, 12)}…</code></td>
                   <td><button onClick={() => void verify(e.export_id)}>verify</button></td>

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import DataTable, { type Column } from './DataTable'
 import './IntelPanel.css'
 
 interface FeedSource {
@@ -33,6 +34,14 @@ interface FeedbackRecord {
   analyst: string
   review_status?: string
   submitted_at?: number
+}
+
+interface FeedRow {
+  name: string
+  status?: string
+  freshness?: string
+  entries?: number | null
+  age?: number | null
 }
 
 const FRESH_CLASS: Record<string, string> = {
@@ -74,6 +83,28 @@ export default function IntelPanel() {
     setToken(t)
     return t as string
   }
+
+  const feedRows: FeedRow[] = feeds?.sources
+    ? Object.entries(feeds.sources).map(([name, s]) => ({
+        name, status: s.status, freshness: s.freshness,
+        entries: s.entries_indexed, age: s.age_seconds,
+      }))
+    : []
+
+  const feedCols: Column<FeedRow>[] = [
+    { key: 'src', header: 'Source', sortable: true, value: r => r.name,
+      render: r => <code>{r.name}</code> },
+    { key: 'status', header: 'Status', sortable: true, value: r => r.status || '',
+      render: r => r.status || '—' },
+    { key: 'fresh', header: 'Freshness', sortable: true, value: r => r.freshness || '',
+      render: r => r.freshness
+        ? <span className={`intel-badge ${FRESH_CLASS[r.freshness] || ''}`}>{r.freshness}</span>
+        : '—' },
+    { key: 'entries', header: 'Entries', sortable: true, value: r => r.entries ?? -1,
+      render: r => r.entries ?? '—' },
+    { key: 'age', header: 'Age (s)', sortable: true, value: r => r.age ?? -1,
+      render: r => r.age != null ? `${Math.round(r.age)}` : '—' },
+  ]
 
   const authHeaders = (t: string) => ({ Authorization: `Bearer ${t}` })
 
@@ -158,27 +189,14 @@ export default function IntelPanel() {
 
       <div className="intel-panel__section">
         <h3>Threat feed health</h3>
-        <button type="button" onClick={loadFeeds} disabled={busy}>
+        <button type="button" className="pg-btn" onClick={loadFeeds} disabled={busy}>
           {feeds ? 'Refresh' : 'Load feed status'}
         </button>
         {feedsError && <p className="intel-panel__muted">{feedsError}</p>}
         {feeds?.sources && (
-          <table className="intel-panel__table">
-            <thead>
-              <tr><th>Source</th><th>Status</th><th>Freshness</th><th>Entries</th><th>Age</th></tr>
-            </thead>
-            <tbody>
-              {Object.entries(feeds.sources).map(([name, s]) => (
-                <tr key={name}>
-                  <td><code>{name}</code></td>
-                  <td>{s.status || '—'}</td>
-                  <td><span className={`intel-badge ${FRESH_CLASS[s.freshness || ''] || ''}`}>{s.freshness}</span></td>
-                  <td>{s.entries_indexed ?? '—'}</td>
-                  <td>{s.age_seconds != null ? `${Math.round(s.age_seconds)}s` : '—'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <DataTable columns={feedCols} rows={feedRows} rowKey={r => r.name}
+                     searchable={false} pageSize={20}
+                     emptyTitle="No feed sources reported" />
         )}
         {feeds?.caveat && <p className="intel-panel__caveat">{feeds.caveat}</p>}
       </div>
@@ -191,8 +209,9 @@ export default function IntelPanel() {
             onChange={e => setScanId(e.target.value)}
             placeholder="Scan ID"
             aria-label="Scan ID"
+            className="pg-input"
           />
-          <button type="button" onClick={loadEvidence} disabled={busy || !scanId.trim()}>
+          <button type="button" className="pg-btn pg-btn--primary" onClick={loadEvidence} disabled={busy || !scanId.trim()}>
             Lookup
           </button>
         </div>
@@ -228,17 +247,17 @@ export default function IntelPanel() {
 
         <div className="intel-panel__controls">
           <input type="text" value={username} onChange={e => setUsername(e.target.value)}
-            placeholder="Analyst username" aria-label="Analyst username" />
+            placeholder="Analyst username" aria-label="Analyst username" className="pg-input" />
           <input type="password" value={password} onChange={e => setPassword(e.target.value)}
-            placeholder="Password" aria-label="Analyst password" />
-          <select value={verdict} onChange={e => setVerdict(e.target.value)} aria-label="Verdict">
+            placeholder="Password" aria-label="Analyst password" className="pg-input" />
+          <select value={verdict} onChange={e => setVerdict(e.target.value)} aria-label="Verdict" className="pg-input">
             <option value="false_positive">False positive</option>
             <option value="confirmed_phishing">Confirmed phishing</option>
             <option value="uncertain">Uncertain</option>
           </select>
           <input type="text" value={note} onChange={e => setNote(e.target.value)}
-            placeholder="Note (optional)" aria-label="Feedback note" />
-          <button type="button" onClick={submitFeedback} disabled={busy}>
+            placeholder="Note (optional)" aria-label="Feedback note" className="pg-input" />
+          <button type="button" className="pg-btn pg-btn--primary" onClick={submitFeedback} disabled={busy}>
             Submit feedback
           </button>
         </div>

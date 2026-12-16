@@ -163,15 +163,16 @@ export default function EmailPanel() {
         <input
           ref={fileRef}
           type="file"
+          className="pg-input"
           accept=".eml,.msg"
           onChange={e => setFile(e.target.files?.[0] ?? null)}
           aria-label="Email file to analyze"
         />
-        <label className="email-panel__dns">
+        <label className="email-panel__dns" style={{ cursor: 'pointer' }}>
           <input type="checkbox" checked={doDns} onChange={e => setDoDns(e.target.checked)} />
           Live DNS checks (SPF/DMARC record presence)
         </label>
-        <button type="button" onClick={analyze} disabled={!file || loading}>
+        <button type="button" className="pg-btn pg-btn--primary" onClick={analyze} disabled={!file || loading}>
           {loading ? 'Analyzing…' : 'Analyze Email'}
         </button>
       </div>

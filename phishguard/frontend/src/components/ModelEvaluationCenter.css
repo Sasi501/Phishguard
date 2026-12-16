@@ -259,3 +259,9 @@
   .model-evaluation__coverage-list div { align-items: flex-start; }
   .model-evaluation__coverage-list strong { margin-left: 0.25rem; }
 }
+
+/* M70 — small-viewport fixes */
+@media (max-width: 560px) {
+  .model-evaluation__status { white-space: normal; max-width: 100%; }
+  .model-evaluation__header { flex-direction: column; align-items: stretch; }
+}

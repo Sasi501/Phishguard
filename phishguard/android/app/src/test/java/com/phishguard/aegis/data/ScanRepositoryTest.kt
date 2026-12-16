@@ -6,7 +6,11 @@ import com.phishguard.aegis.data.local.ScanHistoryDao
 import com.phishguard.aegis.data.local.ScanHistoryEntity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.SocketPolicy
 import kotlinx.serialization.json.Json
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -50,7 +54,7 @@ class ScanRepositoryTest {
     @After fun tearDown() = server.shutdown()
 
     @Test
-    fun `scan posts multipart url field and maps response`() = runTest {
+    fun `scan posts multipart url field and maps response`() = runBlocking {
         server.enqueue(MockResponse().setBody(SCAN_JSON).setResponseCode(200))
         val result = repo.scan("https://example.com")
         assertTrue(result is ApiResult.Success)
@@ -73,7 +77,7 @@ class ScanRepositoryTest {
     }
 
     @Test
-    fun `deep scan posts json and maps phase2 response`() = runTest {
+    fun `deep scan posts json and maps phase2 response`() = runBlocking {
         server.enqueue(MockResponse().setBody(PHASE2_JSON).setResponseCode(200))
         val result = repo.deepScan("https://evil.example")
         assertTrue(result is ApiResult.Success)
@@ -92,7 +96,7 @@ class ScanRepositoryTest {
     }
 
     @Test
-    fun `http error maps to friendly message`() = runTest {
+    fun `http error maps to friendly message`() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(503).setBody("""{"detail":"down"}"""))
         val result = repo.scan("https://example.com")
         assertTrue(result is ApiResult.Error)
@@ -102,7 +106,7 @@ class ScanRepositoryTest {
     }
 
     @Test
-    fun `network failure maps to network error`() = runTest {
+    fun `network failure maps to network error`() = runBlocking {
         server.shutdown() // nothing listening now
         val result = repo.health()
         assertTrue(result is ApiResult.Error)
@@ -110,18 +114,90 @@ class ScanRepositoryTest {
     }
 
     @Test
-    fun `invalid json maps to error not crash`() = runTest {
+    fun `invalid json maps to error not crash`() = runBlocking {
         server.enqueue(MockResponse().setBody("not json").setResponseCode(200))
         val result = repo.scan("https://example.com")
         assertTrue(result is ApiResult.Error)
     }
 
     @Test
-    fun `health endpoint maps status`() = runTest {
+    fun `health endpoint maps status`() = runBlocking {
         server.enqueue(MockResponse().setBody("""{"status":"ok","service":"PhishGuard"}""").setResponseCode(200))
         val result = repo.health()
         assertTrue(result is ApiResult.Success)
         assertEquals("ok", (result as ApiResult.Success).data.status)
+    }
+
+    // ── M78: bounded-call reliability ─────────────────────────────────────
+    // These tests run on the real clock (runBlocking) because withTimeout
+    // must measure real elapsed time against a real HTTP server.
+
+    /** Repo whose every call bound is 300 ms — fast enough for tests. */
+    private fun fastRepo(): ScanRepository = ScanRepository(
+        { server.url("/").toString().trimEnd('/') },
+        dao,
+        timeouts = CallTimeouts(
+            healthMs = 300, scanMs = 300, deepScanMs = 300, investigationMs = 300,
+        ),
+    )
+
+    @Test
+    fun `scan returns timeout error when backend never responds`() = runBlocking {
+        // Server accepts the connection but never writes a response — the
+        // exact M76 hang shape. The coroutine-level bound must fire.
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        val result = fastRepo().scan("https://example.com")
+        assertTrue(result is ApiResult.Error)
+        val err = result as ApiResult.Error
+        assertEquals(ApiErrorKind.TIMEOUT, err.kind)
+        assertTrue(err.message.contains("timed out", ignoreCase = true))
+        // A timed-out scan must never persist a fabricated history record.
+        assertTrue(dao.inserted.isEmpty())
+    }
+
+    @Test
+    fun `deep scan returns timeout error when backend never responds`() = runBlocking {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        val result = fastRepo().deepScan("https://example.com")
+        assertTrue(result is ApiResult.Error)
+        assertEquals(ApiErrorKind.TIMEOUT, (result as ApiResult.Error).kind)
+    }
+
+    @Test
+    fun `unreachable backend maps to network error quickly`() = runBlocking {
+        // Nothing listens on port 1 — connection refused, not a hang.
+        val deadRepo = ScanRepository({ "http://127.0.0.1:1" }, dao)
+        val result = deadRepo.scan("https://example.com")
+        assertTrue(result is ApiResult.Error)
+        assertEquals(ApiErrorKind.NETWORK, (result as ApiResult.Error).kind)
+    }
+
+    @Test
+    fun `cancellation propagates instead of being swallowed`() = runBlocking {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        val deferred = async { repo.scan("https://example.com") }
+        kotlinx.coroutines.delay(150) // let the call reach the network layer
+        deferred.cancel()
+        val thrown = try {
+            deferred.await()
+            null
+        } catch (ce: CancellationException) {
+            ce
+        }
+        assertTrue("expected CancellationException, got success", thrown != null)
+    }
+
+    @Test
+    fun `retry after timeout submits a fresh request`() = runBlocking {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        server.enqueue(MockResponse().setBody(SCAN_JSON).setResponseCode(200))
+        val fast = fastRepo()
+        val first = fast.scan("https://example.com")
+        assertTrue(first is ApiResult.Error)
+        // Second attempt must be a brand-new HTTP call, not a cached hang.
+        val second = fast.scan("https://example.com")
+        assertTrue(second is ApiResult.Success)
+        assertEquals(2, server.requestCount)
     }
 
     companion object {

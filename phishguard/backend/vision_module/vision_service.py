@@ -1,4 +1,5 @@
 import os
+import threading
 import torch
 import torch.nn as nn
 from torchvision import models, transforms
@@ -13,6 +14,7 @@ class VisionService:
     _instance = None
     _model = None
     _transform = None
+    _load_lock = threading.Lock()
 
     def __new__(cls):
         if cls._instance is None:
@@ -22,7 +24,13 @@ class VisionService:
     def _load_model(self):
         if self._model is not None:
             return
+        # OCI14 — serialize first-load across inference worker threads.
+        with self._load_lock:
+            if self._model is not None:
+                return
+            self._load_model_unlocked()
 
+    def _load_model_unlocked(self):
         if not os.path.exists(MODEL_PATH):
             raise FileNotFoundError(f"Vision model not found at {MODEL_PATH}. Run train_vision.py first.")
 

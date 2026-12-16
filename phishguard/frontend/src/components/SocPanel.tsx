@@ -278,10 +278,15 @@ export default function SocPanel() {
             ))}
           </div>
           <h3>Recent incidents</h3>
+          <div className="table-scroll">
           <table className="soc-table">
             <tbody>
               {(overview.recent || []).map(r => (
-                <tr key={r.incident_id} onClick={() => openDetail(r.incident_id)}>
+                <tr key={r.incident_id}
+                    onClick={() => openDetail(r.incident_id)}
+                    onKeyDown={e => { if (e.key === 'Enter') openDetail(r.incident_id) }}
+                    tabIndex={0}
+                    aria-label={`Open incident ${r.title}`}>
                   <td>{r.title}</td>
                   <td><span className={`soc-sev ${SEV_CLASS[r.severity] || ''}`}>{r.severity}</span></td>
                   <td><span className={`soc-badge ${STATE_CLASS[r.state] || ''}`}>{r.state}</span></td>
@@ -291,6 +296,7 @@ export default function SocPanel() {
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       )}
 
@@ -321,11 +327,16 @@ export default function SocPanel() {
             </select>
             <button onClick={refreshList}>Refresh</button>
           </div>
+          <div className="table-scroll">
           <table className="soc-table">
             <thead><tr><th>Title</th><th>Sev</th><th>Pri</th><th>State</th><th>Assignee</th><th>Updated</th></tr></thead>
             <tbody>
               {incidents.map(i => (
-                <tr key={i.incident_id} onClick={() => openDetail(i.incident_id)}>
+                <tr key={i.incident_id}
+                    onClick={() => openDetail(i.incident_id)}
+                    onKeyDown={e => { if (e.key === 'Enter') openDetail(i.incident_id) }}
+                    tabIndex={0}
+                    aria-label={`Open incident ${i.title}`}>
                   <td>{i.title}</td>
                   <td><span className={`soc-sev ${SEV_CLASS[i.severity] || ''}`}>{i.severity}</span></td>
                   <td>{i.priority}</td>
@@ -337,6 +348,7 @@ export default function SocPanel() {
               {!incidents.length && <tr><td colSpan={6}>No incidents.</td></tr>}
             </tbody>
           </table>
+          </div>
         </div>
       )}
 

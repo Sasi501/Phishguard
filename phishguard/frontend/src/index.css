@@ -1,29 +1,70 @@
 /* =============================================================================
-   PhishGuard — Global Styles
-   index.css: CSS custom properties, reset, utility classes, keyframe animations
+   PhishGuard — Global Styles (M68 Enterprise SOC theme)
+   Design tokens, reset, shared component classes, keyframes.
+   Existing variable names are preserved so all panel stylesheets inherit the
+   new theme without per-file rewrites.
    ============================================================================= */
 
-/* ---------------------------------------------------------------------------
-   1. CSS Custom Properties
-   --------------------------------------------------------------------------- */
 :root {
-  /* Colors */
-  --color-base-bg:      #050508;
-  --color-neon-cyan:    #00e5ff;
-  --color-neon-amber:   #ffa940;
-  --color-neon-crimson: #ff4d4f;
-  --color-neon-green:   #39ff14;
-  --color-text:         #e0e0e0;
-  --color-text-muted:   rgba(224, 224, 224, 0.7);
+  /* ── Surfaces (deep navy / charcoal) ─────────────────────────────────── */
+  --color-base-bg:      #0b1220;
+  --pg-bg-app:          #0b1220;
+  --pg-bg-sidebar:      #080e1a;
+  --pg-bg-surface:      #111a2e;
+  --pg-bg-surface-2:    #16223c;
+  --pg-bg-elevated:     #1b2947;
+  --pg-bg-hover:        #1e2c4d;
 
-  /* Glassmorphism */
-  --glass-bg:     rgba(255, 255, 255, 0.04);
-  --glass-border: rgba(0, 229, 255, 0.15);
-  --glass-shadow: 0 8px 32px rgba(0, 229, 255, 0.08);
+  /* ── Legacy aliases (mapped to enterprise palette) ───────────────────── */
+  --color-neon-cyan:    #38bdf8;   /* refined sky/cyan accent */
+  --color-neon-amber:   #fbbf24;
+  --color-neon-crimson: #f87171;
+  --color-neon-green:   #34d399;
+  --color-text:         #e6edf7;
+  --color-text-muted:   #93a1b8;
+
+  /* ── Semantic tokens ─────────────────────────────────────────────────── */
+  --pg-accent:          #38bdf8;
+  --pg-accent-strong:   #0ea5e9;
+  --pg-accent-soft:     rgba(56, 189, 248, 0.12);
+  --pg-danger:          #ef4444;
+  --pg-danger-soft:     rgba(239, 68, 68, 0.12);
+  --pg-warning:         #f59e0b;
+  --pg-warning-soft:    rgba(245, 158, 11, 0.12);
+  --pg-success:         #22c55e;
+  --pg-success-soft:    rgba(34, 197, 94, 0.12);
+  --pg-info:            #818cf8;
+  --pg-info-soft:       rgba(129, 140, 248, 0.12);
+
+  --pg-border:          #24334f;
+  --pg-border-strong:   #31456b;
+  --pg-border-subtle:   #1a2740;
+
+  /* Glassmorphism → restrained surface treatment */
+  --glass-bg:           var(--pg-bg-surface);
+  --glass-border:       var(--pg-border);
+  --glass-shadow:       0 1px 2px rgba(2, 6, 16, 0.4), 0 4px 16px rgba(2, 6, 16, 0.25);
 
   /* Typography */
-  --font-body:    'Inter', system-ui, sans-serif;
-  --font-heading: 'Orbitron', 'Share Tech Mono', monospace;
+  --font-body:    'Inter', system-ui, -apple-system, sans-serif;
+  --font-heading: 'Inter', system-ui, sans-serif;
+  --font-mono:    'JetBrains Mono', ui-monospace, monospace;
+
+  /* Radius / spacing */
+  --pg-radius-sm: 6px;
+  --pg-radius:    10px;
+  --pg-radius-lg: 14px;
+  --pg-space-1:   4px;
+  --pg-space-2:   8px;
+  --pg-space-3:   12px;
+  --pg-space-4:   16px;
+  --pg-space-5:   24px;
+  --pg-space-6:   32px;
+
+  /* Elevation */
+  --pg-shadow-sm: 0 1px 2px rgba(2, 6, 16, 0.4);
+  --pg-shadow-md: 0 4px 16px rgba(2, 6, 16, 0.35);
+  --pg-shadow-lg: 0 12px 40px rgba(2, 6, 16, 0.5);
 
   /* Animation durations */
   --dur-arc:         1200ms;
@@ -35,55 +76,226 @@
 
   /* Layout */
   --nav-height: 64px;
+  --pg-sidebar-w: 236px;
+  --pg-sidebar-w-collapsed: 64px;
 }
 
 /* ---------------------------------------------------------------------------
-   2. Global Reset & Base Styles
+   Global Reset & Base
    --------------------------------------------------------------------------- */
+*, *::before, *::after { box-sizing: border-box; }
+
 body {
-  background:  var(--color-base-bg);
+  background:  var(--pg-bg-app);
   color:       var(--color-text);
   font-family: var(--font-body);
   margin:      0;
+  font-size:   14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
 }
 
-#root {
-  min-height: 100vh;
+#root { min-height: 100vh; }
+
+h1, h2, h3, h4 {
+  font-family: var(--font-heading);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--color-text);
 }
+
+code, pre, kbd, samp { font-family: var(--font-mono); }
+
+::selection { background: var(--pg-accent-soft); }
+
+/* Scrollbars */
+* { scrollbar-width: thin; scrollbar-color: var(--pg-border-strong) transparent; }
+*::-webkit-scrollbar { width: 8px; height: 8px; }
+*::-webkit-scrollbar-thumb { background: var(--pg-border-strong); border-radius: 4px; }
+*::-webkit-scrollbar-track { background: transparent; }
 
 /* ---------------------------------------------------------------------------
-   3. Glassmorphism Utility Class
+   Surface utility — replaces neon glassmorphism
    --------------------------------------------------------------------------- */
 .glass-card {
-  background:           var(--glass-bg);
-  backdrop-filter:      blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border:               1px solid var(--glass-border);
-  box-shadow:           var(--glass-shadow);
-  border-radius:        16px;
+  background:           var(--pg-bg-surface);
+  backdrop-filter:      none;
+  -webkit-backdrop-filter: none;
+  border:               1px solid var(--pg-border);
+  box-shadow:           var(--pg-shadow-sm);
+  border-radius:        var(--pg-radius);
 }
 
 /* ---------------------------------------------------------------------------
-   4. Accessibility: Focus Visible Ring
+   Shared component classes (M68 design system primitives)
+   --------------------------------------------------------------------------- */
+.pg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--pg-space-2);
+  padding: 7px 14px;
+  border-radius: var(--pg-radius-sm);
+  border: 1px solid var(--pg-border-strong);
+  background: var(--pg-bg-surface-2);
+  color: var(--color-text);
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background .15s ease, border-color .15s ease, color .15s ease;
+}
+.pg-btn:hover { background: var(--pg-bg-hover); border-color: var(--pg-accent); }
+.pg-btn:disabled { opacity: .5; cursor: not-allowed; }
+.pg-btn--primary {
+  background: var(--pg-accent-strong);
+  border-color: var(--pg-accent-strong);
+  color: #06121f;
+  font-weight: 600;
+}
+.pg-btn--primary:hover { background: #0284c7; border-color: #0284c7; color: #fff; }
+.pg-btn--danger { border-color: rgba(239,68,68,.4); color: var(--pg-danger); }
+.pg-btn--danger:hover { background: var(--pg-danger-soft); }
+.pg-btn--ghost { background: transparent; border-color: transparent; color: var(--color-text-muted); }
+.pg-btn--ghost:hover { background: var(--pg-bg-hover); color: var(--color-text); }
+
+.pg-input, .pg-select {
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: var(--pg-radius-sm);
+  border: 1px solid var(--pg-border-strong);
+  background: var(--pg-bg-surface-2);
+  color: var(--color-text);
+  font-family: var(--font-body);
+  font-size: 14px;
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+.pg-input:focus, .pg-select:focus {
+  outline: none;
+  border-color: var(--pg-accent);
+  box-shadow: 0 0 0 3px var(--pg-accent-soft);
+}
+.pg-input::placeholder { color: var(--color-text-muted); }
+
+.pg-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .02em;
+  text-transform: uppercase;
+  border: 1px solid var(--pg-border);
+  background: var(--pg-bg-surface-2);
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+.pg-badge--safe, .pg-badge--success { color: var(--pg-success); border-color: rgba(34,197,94,.35); background: var(--pg-success-soft); }
+.pg-badge--warning, .pg-badge--medium, .pg-badge--suspicious { color: var(--pg-warning); border-color: rgba(245,158,11,.35); background: var(--pg-warning-soft); }
+.pg-badge--danger, .pg-badge--high, .pg-badge--critical, .pg-badge--phishing { color: var(--pg-danger); border-color: rgba(239,68,68,.4); background: var(--pg-danger-soft); }
+.pg-badge--info, .pg-badge--low { color: var(--pg-accent); border-color: rgba(56,189,248,.35); background: var(--pg-accent-soft); }
+
+.pg-card {
+  background: var(--pg-bg-surface);
+  border: 1px solid var(--pg-border);
+  border-radius: var(--pg-radius);
+  box-shadow: var(--pg-shadow-sm);
+}
+.pg-card__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pg-space-3);
+  padding: var(--pg-space-3) var(--pg-space-4);
+  border-bottom: 1px solid var(--pg-border-subtle);
+}
+.pg-card__title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: .02em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+.pg-card__body { padding: var(--pg-space-4); }
+
+.pg-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.pg-table th {
+  text-align: left;
+  padding: 8px 12px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+  border-bottom: 1px solid var(--pg-border);
+  background: var(--pg-bg-surface-2);
+  position: sticky;
+  top: 0;
+}
+.pg-table td { padding: 9px 12px; border-bottom: 1px solid var(--pg-border-subtle); vertical-align: top; }
+.pg-table tbody tr:hover { background: var(--pg-bg-hover); }
+.pg-table tbody tr:last-child td { border-bottom: none; }
+
+.pg-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--pg-space-2);
+  padding: var(--pg-space-6);
+  color: var(--color-text-muted);
+  text-align: center;
+}
+.pg-empty__icon { font-size: 28px; opacity: .5; }
+.pg-empty__title { font-weight: 600; color: var(--color-text); font-size: 14px; }
+.pg-empty__hint { font-size: 12px; max-width: 40ch; }
+
+.pg-skeleton {
+  border-radius: var(--pg-radius-sm);
+  background: linear-gradient(90deg, var(--pg-bg-surface-2) 25%, var(--pg-bg-elevated) 50%, var(--pg-bg-surface-2) 75%);
+  background-size: 200% 100%;
+  animation: pg-shimmer 1.4s infinite;
+  min-height: 14px;
+}
+@keyframes pg-shimmer { to { background-position: -200% 0; } }
+
+.pg-page-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--pg-space-4);
+  margin-bottom: var(--pg-space-5);
+}
+.pg-page-header__title { margin: 0; font-size: 20px; font-weight: 700; }
+.pg-page-header__subtitle { margin: 2px 0 0; color: var(--color-text-muted); font-size: 13px; }
+
+.pg-stat {
+  background: var(--pg-bg-surface);
+  border: 1px solid var(--pg-border);
+  border-radius: var(--pg-radius);
+  padding: var(--pg-space-4);
+}
+.pg-stat__label { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--color-text-muted); }
+.pg-stat__value { font-size: 26px; font-weight: 700; font-family: var(--font-mono); margin-top: 4px; }
+.pg-stat__hint { font-size: 12px; color: var(--color-text-muted); margin-top: 2px; }
+
+/* ---------------------------------------------------------------------------
+   Accessibility
    --------------------------------------------------------------------------- */
 *:focus-visible {
-  outline:        2px solid var(--color-neon-cyan);
+  outline: 2px solid var(--pg-accent);
   outline-offset: 2px;
 }
 
-/* ---------------------------------------------------------------------------
-   5. Reduced Motion
-   --------------------------------------------------------------------------- */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
-    animation-duration:        0.01ms !important;
-    animation-iteration-count: 1      !important;
-    transition-duration:       0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
-
-  :root.reduced-motion *,
-  :root.reduced-motion *::before,
-  :root.reduced-motion *::after {
+  :root.reduced-motion *, :root.reduced-motion *::before, :root.reduced-motion *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
@@ -92,45 +304,46 @@ body {
 }
 
 /* ---------------------------------------------------------------------------
-   6. Shared Keyframe Animations
+   Keyframes
    --------------------------------------------------------------------------- */
-
-/* NavigationBar core status pulse */
 @keyframes pg-pulse {
-  0%, 100% { opacity: 1;   transform: scale(1);    }
-  50%       { opacity: 0.4; transform: scale(0.95); }
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50%       { opacity: .45; transform: scale(.92); }
 }
-
-/* Loading spinner rotation */
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}
-
-/* Loading scan-line sweep */
+@keyframes spin { to { transform: rotate(360deg); } }
 @keyframes scan-sweep {
-  0%   { transform: translateY(-100%);  }
-  100% { transform: translateY(100vh);  }
+  0%   { transform: translateY(-100%); }
+  100% { transform: translateY(100vh); }
 }
-
-/* ThreatBadge phishing glow pulse */
 @keyframes badge-pulse {
-  0%, 100% { box-shadow: 0 0 4px  4px  rgba(255, 77, 79, 0.6); }
-  50%       { box-shadow: 0 0 16px 16px rgba(255, 77, 79, 0.3); }
+  0%, 100% { box-shadow: 0 0 4px 2px rgba(239, 68, 68, .5); }
+  50%       { box-shadow: 0 0 14px 8px rgba(239, 68, 68, .25); }
 }
-
-/* XAIPanel list item staggered fade-up */
 @keyframes fade-up {
   from { opacity: 0; transform: translateY(8px); }
-  to   { opacity: 1; transform: translateY(0);   }
+  to   { opacity: 1; transform: translateY(0); }
 }
-
-/* ErrorBanner entrance */
 @keyframes banner-enter {
   from { opacity: 0; transform: translateY(-8px); }
-  to   { opacity: 1; transform: translateY(0);    }
+  to   { opacity: 1; transform: translateY(0); }
 }
+@keyframes bar-fill { to { transform: scaleX(var(--target-scale, 0)); } }
 
-/* EnginePanel bar fill (transform-based, GPU-composited) */
-@keyframes bar-fill {
-  to { transform: scaleX(var(--target-scale, 0)); }
+/* M71 — copy-to-clipboard control */
+.copy-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--pg-text-muted, #8b98b8);
+  background: transparent;
+  border: 1px solid var(--pg-border-subtle, #22304f);
+  border-radius: var(--pg-radius-sm, 6px);
+  cursor: pointer;
+  vertical-align: middle;
+  transition: color .15s ease, border-color .15s ease;
 }
+.copy-btn:hover { color: var(--pg-accent); border-color: var(--pg-accent); }
+.copy-btn:focus-visible { outline: 2px solid var(--pg-accent); outline-offset: 1px; }

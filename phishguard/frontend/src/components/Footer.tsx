@@ -37,7 +37,7 @@ const Footer: React.FC = () => {
       <footer className="footer glass-card">
         <div className="footer-content">
           <div className="footer-column footer-brand-column">
-            <h3 className="footer-brand">PhishGuard</h3>
+            <p className="footer-brand">PhishGuard</p>
             <p className="footer-tagline">
               Next-generation AI ensemble cybersecurity system for real-time phishing detection,
               explainability, and automated browser protection.
@@ -59,7 +59,7 @@ const Footer: React.FC = () => {
           </div>
 
           <div className="footer-column">
-            <h4 className="footer-heading">Quick Links</h4>
+            <h2 className="footer-heading">Quick Links</h2>
             <ul className="footer-links">
               <li>
                 <a
@@ -105,7 +105,7 @@ const Footer: React.FC = () => {
           </div>
 
           <div className="footer-column">
-            <h4 className="footer-heading">Tech Stack</h4>
+            <h2 className="footer-heading">Tech Stack</h2>
             <ul className="footer-links">
               <li>
                 <a

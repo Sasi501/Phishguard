@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import CopyButton from './CopyButton'
 import './SocPanel.css'
 
 /* M51 — Threat hunting & advanced search dashboard.
@@ -260,7 +261,7 @@ export default function HuntPanel() {
           <h3>Pivot: {pivot.entity?.type} = {pivot.entity?.value} ({pivot.count ?? 0})</h3>
           <ul>
             {(pivot.related || []).map((p, i) => (
-              <li key={i}><code>{p.kind}</code> {p.ref} <em>via {p.source}</em> {p.detail}</li>
+              <li key={i}><code>{p.kind}</code> {p.ref} <CopyButton text={p.ref} ariaLabel="Copy indicator" /> <em>via {p.source}</em> {p.detail}</li>
             ))}
           </ul>
         </div>

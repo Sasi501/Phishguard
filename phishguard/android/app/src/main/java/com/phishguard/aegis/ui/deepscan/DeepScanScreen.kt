@@ -71,14 +71,19 @@ class DeepScanViewModel(
         // Set loading synchronously so a rapid second tap cannot double-submit.
         _state.value = _state.value.copy(loading = true, error = null)
         viewModelScope.launch {
-            when (val r = repo.deepScan(valid.url)) {
-                is ApiResult.Success -> {
-                    notifier.onDeepResult(valid.url, r.data, r.historyId)
-                    onResult(valid.displayUrl, valid.url, r.data)
+            try {
+                when (val r = repo.deepScan(valid.url)) {
+                    is ApiResult.Success -> {
+                        notifier.onDeepResult(valid.url, r.data, r.historyId)
+                        onResult(valid.displayUrl, valid.url, r.data)
+                    }
+                    is ApiResult.Error -> _state.value = _state.value.copy(error = r.message)
                 }
-                is ApiResult.Error -> _state.value = _state.value.copy(error = r.message)
+            } finally {
+                // M78 — loading must reset on success, error, timeout AND
+                // coroutine cancellation so the button can never wedge.
+                _state.value = _state.value.copy(loading = false)
             }
-            _state.value = _state.value.copy(loading = false)
         }
     }
 
