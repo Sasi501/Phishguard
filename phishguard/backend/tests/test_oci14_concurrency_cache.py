@@ -82,9 +82,9 @@ async def test_bounded_scan_slot_times_out_with_503(monkeypatch):
         return {"ok": True}
 
     # Exercise the dependency directly rather than via HTTP.
-    cm = m.bounded_scan_slot()
+    agen = m.bounded_scan_slot()
     with pytest.raises(Exception) as ei:
-        await cm.__aenter__()
+        await agen.__anext__()
     assert getattr(ei.value, 'status_code', None) == 503
 
 

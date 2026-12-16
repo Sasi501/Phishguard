@@ -21,7 +21,6 @@ import threading
 import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import asynccontextmanager
 from urllib.parse import urlparse
 
 from db import init_db, get_db, hash_password, verify_password, PersistenceUnavailable
@@ -308,9 +307,12 @@ async def _run_inference(fn, *args, **kwargs):
     return await loop.run_in_executor(_scan_executor, _work)
 
 
-@asynccontextmanager
 async def bounded_scan_slot():
     """FastAPI dependency: bound concurrent heavy scan/analysis work.
+
+    Plain async-generator dependency (FastAPI supports ``yield`` deps
+    natively across versions — ``@asynccontextmanager`` wrapping is *not*
+    portable and broke TestClient on the locked FastAPI version).
 
     Waits up to SCAN_QUEUE_WAIT_S for a slot, then returns an explicit 503
     instead of queueing forever (OCI14).
