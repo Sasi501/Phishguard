@@ -112,7 +112,10 @@ sanitize_stream() {
 # Capture build/container/health state + sanitized logs on failure so a
 # broken run produces actionable evidence instead of a bare health timeout.
 diagnose() {
-  local label="$1" out="$EVID/diagnostics-${label// /_}.log"
+  # NB: bash expands ALL words of a `local a=.. b=..$a..` statement before
+  # assigning — split declarations or ${label} is unbound under set -u.
+  local label="$1"
+  local out="$EVID/diagnostics-${label// /_}.log"
   {
     echo "=== $(date -Is) OCI17 diagnostics: $label ==="
     echo "--- tool versions ---"; cat "$EVID/tool-versions.txt" 2>/dev/null || true
@@ -122,6 +125,13 @@ diagnose() {
     local cid; cid=$(docker compose ps -aq backend 2>/dev/null | head -1)
     [ -n "$cid" ] && docker inspect "$cid" \
       --format 'status={{.State.Status}} exit={{.State.ExitCode}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} started={{.State.StartedAt}} finished={{.State.FinishedAt}}' || true
+    echo "--- host probes (distinguish port-map vs upstream failure) ---"
+    for u in "http://127.0.0.1:8080/" "http://127.0.0.1:8080/api/health/"; do
+      curl -sS -o /dev/null -w "probe $u -> http_code=%{http_code} err=%{errormsg}\n" \
+        --max-time 8 "$u" || true
+    done
+    echo "--- published ports ---"
+    docker ps --filter name=phishguard --format '{{.Names}} | {{.Status}} | {{.Ports}}' || true
     for svc in mongo backend frontend; do
       echo "--- logs: $svc (tail 200, sanitized) ---"
       docker compose logs --tail=200 "$svc" 2>&1 | sanitize_stream || true
@@ -178,6 +188,10 @@ wait_http() { # url, timeout_s, label
     sleep 5
   done
   echo "$label NOT ready within ${limit} polls" >&2
+  # One verbose probe distinguishes connection-refused (nothing listening /
+  # port mapping broken) from an HTTP error status (proxy/upstream issue).
+  curl -sS -o /dev/null -w "final_probe url=$url http_code=%{http_code} err=%{errormsg}\n" \
+    --max-time 5 "$url" >&2 || true
   return 1
 }
 READY_T0=$(date +%s)
