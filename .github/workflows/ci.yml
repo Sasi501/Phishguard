@@ -16,9 +16,22 @@ jobs:
   backend-tests:
     name: Backend regression tests
     runs-on: ubuntu-latest
+    # OCI15/OCI11-P1-6 — ephemeral MongoDB so persistence-backed tests
+    # (HITL, investigations, phase2_store) run against a real server
+    # instead of silently depending on a developer's Atlas/.env.
+    services:
+      mongo:
+        image: mongo:8.0
+        ports: ['27017:27017']
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ping:1}).ok'"
+          --health-interval 10s --health-timeout 5s --health-retries 10
     defaults:
       run:
         working-directory: phishguard/backend
+    env:
+      MONGODB_URI: mongodb://localhost:27017/phishguard_ci
+      MONGO_DB_NAME: phishguard_ci
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
