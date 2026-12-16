@@ -19,19 +19,24 @@ concurrency:
 
 env:
   REGISTRY: ghcr.io
-  BACKEND_IMAGE_NAME: ${{ github.repository }}/backend
-  FRONTEND_IMAGE_NAME: ${{ github.repository }}/frontend
 
 jobs:
   resolve-version:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
+      backend_img: ${{ steps.v.outputs.backend_img }}
+      frontend_img: ${{ steps.v.outputs.frontend_img }}
     steps:
       - id: v
         env:
           IMAGE_TAG: ${{ inputs.image_tag }}
         run: |
+          OWNER_LC=$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')
+          REPO_LC=$(echo "${GITHUB_REPOSITORY#*/}" | tr '[:upper:]' '[:lower:]')
+          PREFIX="ghcr.io/${OWNER_LC}/${REPO_LC}"
+          echo "backend_img=${PREFIX}/backend" >> "$GITHUB_OUTPUT"
+          echo "frontend_img=${PREFIX}/frontend" >> "$GITHUB_OUTPUT"
           if [ -n "$IMAGE_TAG" ]; then
             V="$IMAGE_TAG"
           elif [[ "${{ github.ref_type }}" == "tag" ]]; then
@@ -76,8 +81,8 @@ jobs:
           platforms: linux/${{ matrix.arch }}
           push: true
           tags: |
-            ${{ env.REGISTRY }}/${{ env.BACKEND_IMAGE_NAME }}:${{ needs.resolve-version.outputs.version }}-${{ matrix.arch }}
-            ${{ env.REGISTRY }}/${{ env.BACKEND_IMAGE_NAME }}:latest-${{ matrix.arch }}
+            ${{ needs.resolve-version.outputs.backend_img }}:${{ needs.resolve-version.outputs.version }}-${{ matrix.arch }}
+            ${{ needs.resolve-version.outputs.backend_img }}:latest-${{ matrix.arch }}
           build-args: |
             MODELS_ARTIFACT_URL=${{ secrets.MODELS_ARTIFACT_URL }}
             MODELS_ARTIFACT_SHA256=${{ secrets.MODELS_ARTIFACT_SHA256 }}
@@ -121,8 +126,8 @@ jobs:
           platforms: linux/${{ matrix.arch }}
           push: true
           tags: |
-            ${{ env.REGISTRY }}/${{ env.FRONTEND_IMAGE_NAME }}:${{ needs.resolve-version.outputs.version }}-${{ matrix.arch }}
-            ${{ env.REGISTRY }}/${{ env.FRONTEND_IMAGE_NAME }}:latest-${{ matrix.arch }}
+            ${{ needs.resolve-version.outputs.frontend_img }}:${{ needs.resolve-version.outputs.version }}-${{ matrix.arch }}
+            ${{ needs.resolve-version.outputs.frontend_img }}:latest-${{ matrix.arch }}
           cache-from: type=gha,scope=frontend-${{ matrix.arch }}
           cache-to: type=gha,scope=frontend-${{ matrix.arch }},mode=max
       - name: Export digest
@@ -156,9 +161,8 @@ jobs:
       - name: Create multi-arch manifest lists
         run: |
           V="${{ needs.resolve-version.outputs.version }}"
-          for pair in "backend:${{ env.BACKEND_IMAGE_NAME }}" "frontend:${{ env.FRONTEND_IMAGE_NAME }}"; do
-            svc="${pair%%:*}"; name="${pair#*:}"
-            IMG="${{ env.REGISTRY }}/$name"
+          for pair in "backend:${{ needs.resolve-version.outputs.backend_img }}" "frontend:${{ needs.resolve-version.outputs.frontend_img }}"; do
+            svc="${pair%%:*}"; IMG="${pair#*:}"
             docker buildx imagetools create \
               -t "$IMG:$V" -t "$IMG:latest" \
               "$IMG:$V-amd64" "$IMG:$V-arm64"
@@ -170,15 +174,15 @@ jobs:
           V="${{ needs.resolve-version.outputs.version }}"
           # digest of the manifest list = what deploy pins (immutable)
           BD=$(docker buildx imagetools inspect --raw \
-            "${{ env.REGISTRY }}/${{ env.BACKEND_IMAGE_NAME }}:$V" | sha256sum | cut -d' ' -f1)
+            "${{ needs.resolve-version.outputs.backend_img }}:$V" | sha256sum | cut -d' ' -f1)
           FD=$(docker buildx imagetools inspect --raw \
-            "${{ env.REGISTRY }}/${{ env.FRONTEND_IMAGE_NAME }}:$V" | sha256sum | cut -d' ' -f1)
-          echo "backend_ref=${{ env.REGISTRY }}/${{ env.BACKEND_IMAGE_NAME }}@sha256:${BD}" >> "$GITHUB_OUTPUT"
-          echo "frontend_ref=${{ env.REGISTRY }}/${{ env.FRONTEND_IMAGE_NAME }}@sha256:${FD}" >> "$GITHUB_OUTPUT"
+            "${{ needs.resolve-version.outputs.frontend_img }}:$V" | sha256sum | cut -d' ' -f1)
+          echo "backend_ref=${{ needs.resolve-version.outputs.backend_img }}@sha256:${BD}" >> "$GITHUB_OUTPUT"
+          echo "frontend_ref=${{ needs.resolve-version.outputs.frontend_img }}@sha256:${FD}" >> "$GITHUB_OUTPUT"
           {
             echo "### Release \`$V\`"
-            echo "- backend: \`${{ env.REGISTRY }}/${{ env.BACKEND_IMAGE_NAME }}:$V\`"
-            echo "- frontend: \`${{ env.REGISTRY }}/${{ env.FRONTEND_IMAGE_NAME }}:$V\`"
+            echo "- backend: \`${{ needs.resolve-version.outputs.backend_img }}:$V\`"
+            echo "- frontend: \`${{ needs.resolve-version.outputs.frontend_img }}:$V\`"
             echo "- backend digest: \`${BD:-unresolved}\`"
             echo "- frontend digest: \`${FD:-unresolved}\`"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -201,12 +205,12 @@ jobs:
       - name: Pull amd64 images for scanning/smoke
         run: |
           V="${{ needs.resolve-version.outputs.version }}"
-          docker pull "${{ env.REGISTRY }}/${{ env.BACKEND_IMAGE_NAME }}:${V}-amd64"
-          docker pull "${{ env.REGISTRY }}/${{ env.FRONTEND_IMAGE_NAME }}:${V}-amd64"
+          docker pull "${{ needs.resolve-version.outputs.backend_img }}:${V}-amd64"
+          docker pull "${{ needs.resolve-version.outputs.frontend_img }}:${V}-amd64"
       - name: Trivy vulnerability scan (backend)
         uses: aquasecurity/trivy-action@0.28.0
         with:
-          image-ref: ${{ env.REGISTRY }}/${{ env.BACKEND_IMAGE_NAME }}:${{ needs.resolve-version.outputs.version }}-amd64
+          image-ref: ${{ needs.resolve-version.outputs.backend_img }}:${{ needs.resolve-version.outputs.version }}-amd64
           format: table
           exit-code: '1'
           severity: CRITICAL,HIGH
@@ -214,7 +218,7 @@ jobs:
       - name: Trivy vulnerability scan (frontend)
         uses: aquasecurity/trivy-action@0.28.0
         with:
-          image-ref: ${{ env.REGISTRY }}/${{ env.FRONTEND_IMAGE_NAME }}:${{ needs.resolve-version.outputs.version }}-amd64
+          image-ref: ${{ needs.resolve-version.outputs.frontend_img }}:${{ needs.resolve-version.outputs.version }}-amd64
           format: table
           exit-code: '1'
           severity: CRITICAL,HIGH
@@ -223,7 +227,7 @@ jobs:
         run: |
           V="${{ needs.resolve-version.outputs.version }}"
           docker run -d --name pg-smoke -p 18000:8000 \
-            "${{ env.REGISTRY }}/${{ env.BACKEND_IMAGE_NAME }}:${V}-amd64"
+            "${{ needs.resolve-version.outputs.backend_img }}:${V}-amd64"
           for i in $(seq 1 60); do
             if curl -fsS --max-time 5 http://127.0.0.1:18000/api/health/ > /tmp/health.json 2>/dev/null; then break; fi
             sleep 5

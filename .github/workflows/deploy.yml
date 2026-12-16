@@ -41,6 +41,8 @@ jobs:
     outputs:
       env: ${{ steps.e.outputs.env }}
       image_tag: ${{ steps.e.outputs.image_tag }}
+      backend_img: ${{ steps.e.outputs.backend_img }}
+      frontend_img: ${{ steps.e.outputs.frontend_img }}
     steps:
       - id: e
         run: |
@@ -52,25 +54,31 @@ jobs:
           else
             ENV="dev"; TAG="dev-${GITHUB_SHA::7}"
           fi
+          # GHCR requires lowercase paths; github.repository keeps case.
+          OWNER_LC=$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')
+          REPO_LC=$(echo "${GITHUB_REPOSITORY#*/}" | tr '[:upper:]' '[:lower:]')
+          PREFIX="ghcr.io/${OWNER_LC}/${REPO_LC}"
           echo "env=$ENV" >> "$GITHUB_OUTPUT"
           echo "image_tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "backend_img=${PREFIX}/backend" >> "$GITHUB_OUTPUT"
+          echo "frontend_img=${PREFIX}/frontend" >> "$GITHUB_OUTPUT"
       - name: Wait for mandatory CI checks (up to 45 min)
         if: github.event_name != 'workflow_dispatch'
         run: |
           SHA="${{ github.sha }}"
-          WANT='Backend regression tests|Frontend build + tests|Chrome extension unit tests'
+          WANT='Backend regression tests|Frontend build + tests|Chrome extension unit tests|Secret scanning'
           for i in $(seq 1 90); do
             gh api "repos/${{ github.repository }}/commits/$SHA/check-runs?per_page=100" \
               > /tmp/checks.json 2>/dev/null || echo '{"check_runs":[]}' > /tmp/checks.json
             python3 - <<'PY' > /tmp/verdict.txt
           import json, re, sys
           runs = json.load(open('/tmp/checks.json')).get('check_runs', [])
-          want = re.compile(r'Backend regression tests|Frontend build \+ tests|Chrome extension unit tests')
+          want = re.compile(r'Backend regression tests|Frontend build \+ tests|Chrome extension unit tests|Secret scanning')
           sel = [c for c in runs if want.search(c.get('name',''))]
           done = [c for c in sel if c.get('status') == 'completed']
           bad = [c['name'] for c in done if c.get('conclusion') != 'success']
           print(f"{len(done)}/{len(sel)}")
-          if len(sel) >= 3 and len(done) >= 3:
+          if len(sel) >= 4 and len(done) >= len(sel):
               if bad:
                   print('FAIL:' + ','.join(bad)); sys.exit(0)
               print('GREEN'); sys.exit(0)
@@ -95,10 +103,11 @@ jobs:
       name: ${{ needs.gate.outputs.env }}
     permissions:
       contents: read
+      packages: read
     env:
       DEPLOY_PATH: ${{ vars.OCI_DEPLOY_PATH || '/opt/phishguard' }}
-      BACKEND_IMAGE: ghcr.io/${{ github.repository }}/backend:${{ needs.gate.outputs.image_tag }}
-      FRONTEND_IMAGE: ghcr.io/${{ github.repository }}/frontend:${{ needs.gate.outputs.image_tag }}
+      BACKEND_IMAGE: ${{ needs.gate.outputs.backend_img }}:${{ needs.gate.outputs.image_tag }}
+      FRONTEND_IMAGE: ${{ needs.gate.outputs.frontend_img }}:${{ needs.gate.outputs.image_tag }}
     steps:
       - uses: actions/checkout@v4
       - name: Configure SSH (secrets never echoed)
