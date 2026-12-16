@@ -113,18 +113,27 @@ def _try_create_client() -> AsyncIOMotorClient | None:
     """Attempt to create a new Motor client. Returns the client or None."""
     mongo_uri = os.environ.get("MONGODB_URI", "mongodb://localhost:27017")
     try:
+        # OCI16 — TLS kwargs must only apply to TLS URIs. Passing tlsCAFile
+        # unconditionally forces TLS on plain mongodb:// connections (CI's
+        # ephemeral mongo, local dev), producing SSL handshake failures.
+        use_tls = (mongo_uri.startswith("mongodb+srv://")
+                   or "tls=true" in mongo_uri.lower())
+        kwargs = {}
+        if use_tls:
+            kwargs["tlsCAFile"] = certifi.where()
+            kwargs["tlsAllowInvalidCertificates"] = _ALLOW_INVALID_CERTS
         client = AsyncIOMotorClient(
             mongo_uri,
-            tlsCAFile=certifi.where(),
-            tlsAllowInvalidCertificates=_ALLOW_INVALID_CERTS,
             # OCI15 — 500 ms was too short for Atlas: SRV DNS + TLS + replica
             # set discovery routinely needs 1–3 s on a cold client, which made
             # the first query after startup (and every reset_db_client) fail
             # with ServerSelectionTimeoutError. 5 s default; override via env.
             serverSelectionTimeoutMS=int(os.environ.get(
                 "MONGODB_SERVER_SELECTION_TIMEOUT_MS", "5000")),
+            **kwargs,
         )
-        logger.info("MongoDB client created (TLS validation: %s).", not _ALLOW_INVALID_CERTS)
+        logger.info("MongoDB client created (TLS: %s, cert validation: %s).",
+                    use_tls, not _ALLOW_INVALID_CERTS if use_tls else "n/a")
         return client
     except Exception as exc:
         logger.warning("Failed to create MongoDB client: %s", exc)
