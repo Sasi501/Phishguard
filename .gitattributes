@@ -1,0 +1,2 @@
+# gradlew must keep LF line endings — CRLF breaks the shebang on Linux/CI
+phishguard/android/gradlew text eol=lf
