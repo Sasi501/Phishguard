@@ -1,0 +1,52 @@
+name: OCI17 container acceptance
+
+# Executes the REAL production compose stack on a native ARM64 runner
+# (ubuntu-24.04-arm — same arch as the Oracle A1 target; no QEMU, no
+# AMD64-only claims). Requires MODELS_ARTIFACT_URL/_SHA256 secrets —
+# without them the backend image correctly fails closed at fetch_models.py
+# and this workflow reports SKIPPED.
+#
+# Trigger manually after images are published, or on demand:
+#   gh workflow run oci17-acceptance.yml
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: oci17-acceptance
+  cancel-in-progress: false
+
+jobs:
+  acceptance:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env:
+      MODELS_ARTIFACT_URL: ${{ secrets.MODELS_ARTIFACT_URL }}
+      MODELS_ARTIFACT_SHA256: ${{ secrets.MODELS_ARTIFACT_SHA256 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Check model-artifact secrets
+        id: gate
+        run: |
+          if [ -z "${MODELS_ARTIFACT_URL:-}" ] || [ -z "${MODELS_ARTIFACT_SHA256:-}" ];
+          then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::MODELS_ARTIFACT_URL/_SHA256 secrets not set — skipping (backend image would fail closed by design)."
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Run executable acceptance
+        if: steps.gate.outputs.configured == 'true'
+        run: bash phishguard/deploy/oci/release/oci17_acceptance.sh
+      - name: Upload acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: oci17-evidence-${{ github.sha }}
+          path: phishguard/deploy/oci/oci17-evidence/
+          if-no-files-found: ignore
+          retention-days: 30

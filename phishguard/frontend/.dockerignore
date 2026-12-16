@@ -1,0 +1,18 @@
+# Keep the build context lean — node_modules/dist are regenerated inside
+# the image; local copies must never be baked in.
+node_modules/
+dist/
+
+# Secrets — never bake into the image
+.env
+.env.*
+!.env.example
+
+# VCS / editor / OS noise
+.git/
+.gitignore
+.vscode/
+.idea/
+*.log
+.DS_Store
+Thumbs.db

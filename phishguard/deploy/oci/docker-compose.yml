@@ -42,6 +42,11 @@ services:
   backend:
     build:
       context: ../../backend
+      # OCI17 — forward the model-artifact build args so fetch_models.py can
+      # bake verified weights on a clean CI checkout (nlp/models is gitignored).
+      args:
+        MODELS_ARTIFACT_URL: ${MODELS_ARTIFACT_URL:-}
+        MODELS_ARTIFACT_SHA256: ${MODELS_ARTIFACT_SHA256:-}
     image: ${BACKEND_IMAGE:-phishguard-backend:oci03}
     restart: unless-stopped
     env_file: .env
