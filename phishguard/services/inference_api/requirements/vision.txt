@@ -1,0 +1,7 @@
+-r base.txt
+# torch/torchvision preinstalled from the CPU wheel index by the deploy
+# configs (Dockerfile / modal_app.py); pins document the verified pairing.
+torch==2.10.0
+torchvision==0.25.0
+pillow==12.1.1
+numpy==2.3.5

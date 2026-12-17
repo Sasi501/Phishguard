@@ -1,0 +1,4 @@
+-r base.txt
+scikit-learn==1.8.0
+numpy==2.3.5
+joblib==1.5.3
