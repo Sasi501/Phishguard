@@ -20,8 +20,12 @@ services:
       MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER:?set in .env}
       MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?set in .env}
       MONGO_INITDB_DATABASE: ${MONGO_DB:-phishguard}
+      # OCI29 — least-privilege app user created by mongo/init/01-app-user.sh
+      MONGO_APP_USER: ${MONGO_APP_USER:-phishguard_app}
+      MONGO_APP_PASSWORD: ${MONGO_APP_PASSWORD:?set in .env}
     volumes:
       - mongo-data:/data/db
+      - ./mongo/init:/docker-entrypoint-initdb.d:ro
     networks: [internal]
     healthcheck:
       # OCI15 — authenticate the ping: once auth is enabled (fresh volume
@@ -57,7 +61,12 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
-      MONGODB_URI: mongodb://${MONGO_ROOT_USER}:${MONGO_ROOT_PASSWORD}@mongo:27017/${MONGO_DB:-phishguard}?authSource=admin
+      # OCI29 — backend authenticates as the least-privilege app user
+      # (readWrite on ${MONGO_DB} only), NOT mongo root. Root creds stay
+      # confined to the mongo container env + healthcheck.
+      # authSource = the app DB: the init script creates the user inside
+      # ${MONGO_DB} (not admin), so credentials must authenticate against it.
+      MONGODB_URI: mongodb://${MONGO_APP_USER:-phishguard_app}:${MONGO_APP_PASSWORD}@mongo:27017/${MONGO_DB:-phishguard}?authSource=${MONGO_DB:-phishguard}
       # All cache/state writes redirected to tmpfs-backed /tmp (read_only fs)
       XDG_CACHE_HOME: /tmp/.cache
       MPLCONFIGDIR: /tmp/.mpl
@@ -132,6 +141,12 @@ services:
         limits: { memory: 256M, cpus: "0.5" }
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
+    # OCI17.2 — nginx master (root) must chown /var/cache/nginx/* to the
+    # worker uid and setuid workers to nginx; with cap_drop:ALL it died
+    # with "chown(...) failed (1: Operation not permitted)" and crash-looped,
+    # leaving 127.0.0.1:8080 unpublished. Minimal cap set restored (same
+    # trio mongo already uses); workers still drop to uid 101.
+    cap_add: [CHOWN, SETUID, SETGID]
 
   caddy:
     image: caddy:2-alpine

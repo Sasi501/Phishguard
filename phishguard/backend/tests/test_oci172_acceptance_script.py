@@ -53,3 +53,14 @@ def test_failure_paths_emit_diagnostics():
 def test_secret_file_still_chmod_600_and_never_logged():
     assert "chmod 600 \"$TOKEN_FILE\"" in SCRIPT
     assert "content not logged" in SCRIPT
+
+
+def test_frontend_nginx_has_minimum_caps_for_startup():
+    """Run 49866995916: frontend crash-looped — nginx master needs
+    CHOWN/SETUID/SETGID even with cap_drop:ALL (workers still drop to
+    uid 101). Pin the minimal cap_add inside the frontend service block."""
+    compose = (ROOT / "phishguard" / "deploy" / "oci"
+               / "docker-compose.yml").read_text(encoding="utf-8")
+    fe = compose.split("\n  frontend:", 1)[1].split("\n  caddy:", 1)[0]
+    assert "cap_drop: [ALL]" in fe
+    assert "cap_add: [CHOWN, SETUID, SETGID]" in fe
