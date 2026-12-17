@@ -196,11 +196,21 @@ def main():
            f"status={st}")
 
     # ── Warm-cache latency sample ─────────────────────────────────────
-    st, r, ms = req("POST", "/api/analyze-text/", {"text": phishing},
-                    timeout=300)
-    warm_hit = isinstance(r, dict) and r.get("cache_hit") is True
-    record("warm_cache_hit", st == 200 and warm_hit,
-           f"status={st} cache_hit={warm_hit} ms={ms}")
+    # OCI17.2 — the previous version reused the `phishing` fixture, which
+    # contains "password" and is therefore deliberately UNCACHEABLE
+    # (_SENSITIVE_RE / SCAN_CACHE_SENSITIVE=0 privacy guard), so the check
+    # could never pass. Use a credential-free text and make the check
+    # self-contained: two identical requests, second must be a cache hit.
+    warm_text = ("Your shipment could not be delivered. "
+                 "Update your details at http://parcel-track.example.com now")
+    st1, r1, ms1 = req("POST", "/api/analyze-text/", {"text": warm_text},
+                       timeout=300)
+    st2, r2, ms2 = req("POST", "/api/analyze-text/", {"text": warm_text},
+                       timeout=300)
+    warm_hit = isinstance(r2, dict) and r2.get("cache_hit") is True
+    record("warm_cache_hit", st1 == 200 and st2 == 200 and warm_hit,
+           f"cold_status={st1} warm_status={st2} cache_hit={warm_hit} "
+           f"cold_ms={ms1} warm_ms={ms2}")
 
     failed = [r for r in RESULTS if not r["pass"]]
     summary = {"base": BASE, "total": len(RESULTS),
