@@ -1,0 +1,7 @@
+-r base.txt
+# torch is preinstalled from the CPU wheel index by the deploy configs
+# (Dockerfile / modal_app.py); the pin documents the verified pairing.
+torch==2.10.0
+transformers==5.17.0
+langdetect==1.0.9
+numpy==2.3.5

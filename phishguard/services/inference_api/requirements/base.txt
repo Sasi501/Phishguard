@@ -1,0 +1,8 @@
+# Shared by every inference service image. Versions match the verified
+# local environment (Python 3.13).
+fastapi==0.115.14
+uvicorn[standard]==0.34.3
+pydantic==2.11.7
+# engine modules import infra_module.remote_inference (httpx client) even
+# in local mode — the import must always resolve inside the service image.
+httpx==0.28.1
