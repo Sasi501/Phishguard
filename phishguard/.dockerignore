@@ -1,0 +1,32 @@
+# Keep the inference-service image small: exclude local envs, caches,
+# build outputs and unrelated apps from the Docker build context.
+**/venv
+**/venv_win
+**/.venv
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/.mypy_cache
+node_modules
+frontend/dist
+extension/dist
+android/.gradle
+android/build
+android/app/build
+scratch
+reports
+dist
+.git
+.github
+.kiro
+docs
+# Training artifacts / corpora — never needed at inference time.
+backend/nlp/results
+backend/nlp/data
+backend/eval_data
+backend/benchmarks
+backend/catboost_info
+backend/**/results
+backend/**/checkpoints
+*.log
+*.tsbuildinfo

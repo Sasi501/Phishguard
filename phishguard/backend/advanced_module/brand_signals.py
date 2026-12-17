@@ -79,11 +79,6 @@ def analyze_brand_similarity(
 
     res = base_result(DETECTOR_ID)
 
-    try:
-        host = (urlparse(page_url).hostname or "").lower()
-    except Exception:
-        host = ""
-
     # ── 1. Hostname-level impersonation (existing engine, reused) ────────
     host_matches: list[dict] = []
     try:

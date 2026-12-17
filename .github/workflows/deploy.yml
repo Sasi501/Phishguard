@@ -1,10 +1,11 @@
 name: Deploy to OCI
 
 # Controlled deployment to the Oracle Cloud VM over SSH.
-# - develop pushes  -> environment 'dev'   (no approval)
-# - main pushes/tags-> environment 'prod'  (required reviewers — configure
-#   in repo Settings > Environments > prod > Required reviewers)
-# Production deploys additionally require all CI checks on the commit.
+# Manual dispatch only until OCI05/SSH secrets exist:
+#   environment=dev|prod, image_tag=<version tag>
+# The selected GitHub environment still supplies approval gates + history.
+# Manual dispatch is operator-controlled: verify the target image tag has
+# green CI before dispatching a production deployment.
 #
 # Required secrets (repo or environment scope):
 #   OCI_SSH_HOST, OCI_SSH_USER, OCI_SSH_PRIVATE_KEY, OCI_SSH_KNOWN_HOSTS
@@ -13,9 +14,8 @@ name: Deploy to OCI
 # existing VM over SSH and therefore cannot create paid resources.
 
 on:
-  push:
-    branches: [main, develop]
-    tags: ['v*']
+  # OCI18/OCI20 — dispatch-only until OCI05 provisions the VM and OCI_SSH_*
+  # secrets exist. Push-triggered runs could only fail before reaching infra.
   workflow_dispatch:
     inputs:
       environment:
@@ -33,11 +33,10 @@ concurrency:
 
 jobs:
   gate:
-    name: Mandatory checks gate
+    name: Resolve deployment target
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      checks: read
     outputs:
       env: ${{ steps.e.outputs.env }}
       image_tag: ${{ steps.e.outputs.image_tag }}
@@ -62,38 +61,6 @@ jobs:
           echo "image_tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "backend_img=${PREFIX}/backend" >> "$GITHUB_OUTPUT"
           echo "frontend_img=${PREFIX}/frontend" >> "$GITHUB_OUTPUT"
-      - name: Wait for mandatory CI checks (up to 45 min)
-        if: github.event_name != 'workflow_dispatch'
-        run: |
-          SHA="${{ github.sha }}"
-          WANT='Backend regression tests|Frontend build + tests|Chrome extension unit tests|Secret scanning'
-          for i in $(seq 1 90); do
-            gh api "repos/${{ github.repository }}/commits/$SHA/check-runs?per_page=100" \
-              > /tmp/checks.json 2>/dev/null || echo '{"check_runs":[]}' > /tmp/checks.json
-            python3 - <<'PY' > /tmp/verdict.txt
-          import json, re, sys
-          runs = json.load(open('/tmp/checks.json')).get('check_runs', [])
-          want = re.compile(r'Backend regression tests|Frontend build \+ tests|Chrome extension unit tests|Secret scanning')
-          sel = [c for c in runs if want.search(c.get('name',''))]
-          done = [c for c in sel if c.get('status') == 'completed']
-          bad = [c['name'] for c in done if c.get('conclusion') != 'success']
-          print(f"{len(done)}/{len(sel)}")
-          if len(sel) >= 4 and len(done) >= len(sel):
-              if bad:
-                  print('FAIL:' + ','.join(bad)); sys.exit(0)
-              print('GREEN'); sys.exit(0)
-          print('WAIT')
-          PY
-            VERDICT=$(tail -1 /tmp/verdict.txt)
-            case "$VERDICT" in
-              GREEN) echo "all mandatory checks green"; exit 0;;
-              FAIL:*) echo "checks failed: ${VERDICT#FAIL:}"; exit 1;;
-            esac
-            echo "waiting for CI ($VERDICT)…"; sleep 30
-          done
-          echo "timed out waiting for CI checks"; exit 1
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   deploy:
     name: Deploy ${{ needs.gate.outputs.env }} (${{ needs.gate.outputs.image_tag }})

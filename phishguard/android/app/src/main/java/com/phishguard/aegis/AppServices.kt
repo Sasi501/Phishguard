@@ -26,6 +26,7 @@ class AppContainer(app: Application) {
         { settingsStore.baseUrl() },
         database.scanHistoryDao(),
         { settingsStore.analystToken() },
+        onUnauthorized = { settingsStore.setAnalystToken(null) },
     )
 
     private val alertPoster = AndroidAlertPoster(app)

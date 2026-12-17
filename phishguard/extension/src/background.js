@@ -6,9 +6,11 @@ import {
   HEALTH_TIMEOUT_MS,
   REQUEST_TIMEOUT_MS,
   resolveBackendConfig,
+  isDevExemptUrl,
 } from './config.js';
 import { fetchWithTimeout } from './http.js';
 import { getValidToken } from './authStore.js';
+import { isFreshVerdict } from './verdictCache.js';
 
 // ─── On-Device ONNX Inference ──────────────────────────────────────────────
 // Uses onnxruntime-web via CDN — no build step required
@@ -330,7 +332,10 @@ export function mapBackendResult(raw, url, serverUrl = null) {
 }
 
 async function saveTabState(tabId, data) {
-  await chrome.storage.local.set({ [`tab_${tabId}`]: data });
+  // F16 — stamp every stored verdict so the same-URL cache can expire it.
+  await chrome.storage.local.set({
+    [`tab_${tabId}`]: { ...data, scanned_at: Date.now() },
+  });
   const iconState = ["safe", "suspicious", "phishing", "loading"].includes(data.state)
     ? data.state
     : "error";
@@ -396,6 +401,25 @@ export async function analyzeURL(url, tabId, signal) {
       state: "unavailable",
       backend_status: "unknown",
       error: "Only HTTP and HTTPS pages can be analyzed.",
+      server_url: cfg.baseUrl,
+    });
+    return;
+  }
+
+  // Development-only exemption: the exact local dashboard origin is exempt
+  // from phishing blocking when the backend is a loopback dev server. The
+  // exemption is keyed on exact origin match and never applies to remote
+  // (production) backends; all other URLs are still scanned normally.
+  if (isDevExemptUrl(url, cfg.baseUrl)) {
+    await saveTabState(tabId, {
+      url,
+      state: "safe",
+      backend_status: "online",
+      dev_exempt: true,
+      xai_summary:
+        "Development-only exemption: this exact local dashboard origin is " +
+        "exempt from phishing blocking while the backend runs on loopback. " +
+        "Backend scan skipped; protection remains active for all other sites.",
       server_url: cfg.baseUrl,
     });
     return;
@@ -500,7 +524,22 @@ export async function analyzeURL(url, tabId, signal) {
   }
 }
 
-function scanURL(url, tabId, force = false) {
+// F04 — a reload of the same URL re-fires onCommitted, but the verdict for
+// an identical URL is unchanged within a browsing session. Only definitive
+// verdicts count — loading, error, offline, and unavailable states still
+// re-scan so transient failures recover on reload.
+async function hasDefinitiveVerdict(tabId, url) {
+  try {
+    const stored = await chrome.storage.local.get(`tab_${tabId}`);
+    return isFreshVerdict(stored[`tab_${tabId}`], url);
+  } catch {
+    return false; // storage failure must never block scanning
+  }
+}
+
+async function scanURL(url, tabId, force = false) {
+  if (!force && await hasDefinitiveVerdict(tabId, url)) return;
+
   const existing = pendingScans.get(tabId);
   if (existing && !force) return existing.promise;
   if (existing) existing.controller.abort();
@@ -525,6 +564,11 @@ chrome.webNavigation.onCommitted.addListener(async (details) => {
   // Skip internal Chrome pages
   const skip = ["chrome://", "chrome-extension://", "about:", "data:", "javascript:"];
   if (skip.some(s => details.url.startsWith(s))) return;
+
+  // F04 — same-URL reload with a definitive prior verdict: skip the
+  // duplicate backend scan. force=true is still required below for NEW
+  // urls so an in-flight scan of the previous page is aborted.
+  if (await hasDefinitiveVerdict(details.tabId, details.url)) return;
 
   await scanURL(details.url, details.tabId, true);
 });

@@ -101,6 +101,11 @@ async def _scan(
         domain_result = _domain_result(domain_score)
 
     with ExitStack() as stack:
+        # These tests exercise the meta-learner path; DEP-01 made it
+        # disabled by default, so opt in explicitly.
+        stack.enter_context(
+            patch.dict("os.environ", {"FUSION_META_LEARNER": "enabled"})
+        )
         stack.enter_context(
             patch.multiple(
                 fusion_engine,

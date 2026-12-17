@@ -84,7 +84,7 @@ async def _get_playbook(ctx: dict, playbook_id: str) -> dict:
 async def set_status(ctx: dict, playbook_id: str, status: str) -> dict:
     if status not in ("draft", "active", "disabled"):
         raise ValueError("status must be draft|active|disabled")
-    pb = await _get_playbook(ctx, playbook_id)
+    await _get_playbook(ctx, playbook_id)
     await update_one(PLAYBOOKS, {"playbook_id": playbook_id},
                      {"$set": {"status": status}})
     await audit_record(ctx["username"], f"playbook.{status}", playbook_id,

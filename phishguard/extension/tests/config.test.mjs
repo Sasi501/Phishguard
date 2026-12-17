@@ -25,8 +25,10 @@ globalThis.chrome = {
 const {
   DEFAULT_BACKEND_URL,
   BACKEND_URL_STORAGE_KEY,
+  DEV_EXEMPT_ORIGINS,
   validateBackendUrl,
   isLocalBackendUrl,
+  isDevExemptUrl,
   resolveBackendConfig,
 } = await import('../src/config.js');
 
@@ -89,4 +91,39 @@ test('resolveBackendConfig falls back on insecure override', async () => {
   const cfg = await resolveBackendConfig();
   assert.equal(cfg.baseUrl, DEFAULT_BACKEND_URL);
   delete store[BACKEND_URL_STORAGE_KEY];
+});
+
+// ─── Development-only dashboard exemption ─────────────────────────────────
+
+test('dev exemption applies to exact local dashboard origins only', () => {
+  const localBackend = 'http://127.0.0.1:8000';
+  for (const origin of DEV_EXEMPT_ORIGINS) {
+    assert.equal(isDevExemptUrl(`${origin}/`, localBackend), true, origin);
+    assert.equal(isDevExemptUrl(`${origin}/dashboard?x=1`, localBackend), true, origin);
+  }
+});
+
+test('dev exemption never applies to remote/production backends', () => {
+  for (const backend of ['https://phishguard.example.com',
+                        'https://api.example.com:8443',
+                        'http://192.168.1.10:8000']) {
+    assert.equal(isDevExemptUrl('http://localhost:5173/', backend), false, backend);
+  }
+});
+
+test('dev exemption rejects lookalike and unrelated origins', () => {
+  const localBackend = 'http://127.0.0.1:8000';
+  for (const url of [
+    'http://localhost:5173.evil.com/',
+    'http://localhost:5174/',
+    'http://localhost/',
+    'http://127.0.0.1:5173.evil.com/',
+    'https://localhost:5173/',
+    'http://localhost:5173@evil.com/',
+    'http://evil.com/?q=localhost:5173',
+    'http://localhost:51730/',
+    'not a url',
+  ]) {
+    assert.equal(isDevExemptUrl(url, localBackend), false, url);
+  }
 });

@@ -16,13 +16,45 @@ logger = logging.getLogger(__name__)
 
 # ─── Language Detection ───────────────────────────────────────────────────────
 
+try:
+    from langdetect import DetectorFactory, detect_langs
+    DetectorFactory.seed(0)  # deterministic language detection (OCI26)
+except Exception:  # pragma: no cover - langdetect is a hard dep in prod
+    DetectorFactory = None
+    detect_langs = None
+
+_LANG_CONFIDENCE_MIN = 0.50
+
+
+def detect_language_detailed(text: str) -> dict:
+    """Deterministic language detection with an explicit confidence signal.
+
+    Returns {code, confidence, reliable}. `reliable` is False when detection
+    fails, the text is empty/degenerate, or the top language probability is
+    below _LANG_CONFIDENCE_MIN — callers must not silently treat uncertain
+    text as English.
+    """
+    if not text or not text.strip():
+        return {"code": "unknown", "confidence": 0.0, "reliable": False}
+    if detect_langs is None:
+        return {"code": "unknown", "confidence": 0.0, "reliable": False}
+    try:
+        probs = detect_langs(text[:4000])
+        if not probs:
+            return {"code": "unknown", "confidence": 0.0, "reliable": False}
+        top = probs[0]
+        code = getattr(top, "lang", "unknown")
+        conf = float(getattr(top, "prob", 0.0) or 0.0)
+        return {"code": code, "confidence": round(conf, 4),
+                "reliable": conf >= _LANG_CONFIDENCE_MIN}
+    except Exception:
+        return {"code": "unknown", "confidence": 0.0, "reliable": False}
+
+
 def detect_language(text: str) -> str:
     """Detect ISO 639-1 language code of the given text. Falls back to 'en'."""
-    try:
-        from langdetect import detect
-        return detect(text)
-    except Exception:
-        return "en"
+    info = detect_language_detailed(text)
+    return info["code"] if info["code"] != "unknown" else "en"
 
 
 # ─── Multilingual Zero-Shot Service ──────────────────────────────────────────
@@ -81,8 +113,11 @@ class MultilingualNLPService:
                 candidate_labels=candidate_labels,
                 hypothesis_template="This message is {}.",
             )
-            # scores[0] = phishing probability
-            phishing_prob = result["scores"][0]
+            # OCI24/OCI26 fix: HF zero-shot returns labels sorted by score, so
+            # scores[0] is NOT necessarily the phishing label. Look up the
+            # "phishing scam" candidate explicitly.
+            score_map = dict(zip(result.get("labels", []), result.get("scores", [])))
+            phishing_prob = float(score_map.get("phishing scam", 0.0))
         except Exception as e:
             logger.warning(f"[PhishGuard NLP] Multilingual inference failed: {e}")
             return self._keyword_fallback(text, lang_code)
@@ -180,34 +215,34 @@ class NLPService:
         else:
             risk = "safe"
 
+        # OCI26 — token attribution is opt-in (NLP_SHAP_ENABLED=1). It is
+        # expensive on CPU and must never emit synthetic/placeholder features;
+        # on any failure we return [] and let fusion treat text evidence as
+        # score-only.
         shap_features = []
-        try:
-            import shap
-            # Create a simple wrapper for the model to use with SHAP
-            def f(x):
-                inps = self._tokenizer(list(x), return_tensors="pt", truncation=True, padding=True, max_length=512)
-                with torch.no_grad():
-                    outs = self._model(**inps)
-                    return torch.nn.functional.softmax(outs.logits, dim=-1).numpy()
-            
-            # Use SHAP to explain the prediction
-            explainer = shap.Explainer(f, self._tokenizer)
-            shap_values = explainer([text])
-            
-            # Extract top contributing tokens (positive SHAP values pushing towards class 1)
-            token_shap_pairs = []
-            for token, val in zip(shap_values.data[0], shap_values.values[0][:, 1]):
-                if val > 0 and token.strip() not in ['', '[CLS]', '[SEP]']:
-                    token_shap_pairs.append({
-                        "feature": token.strip(),
-                        "shap_value": round(float(val), 4)
-                    })
-                    
-            shap_features = sorted(token_shap_pairs, key=lambda x: x["shap_value"], reverse=True)[:3]
-            
-        except ImportError:
-            # Keep keyword evidence separate from feature attribution.
-            shap_features = []
+        if os.environ.get("NLP_SHAP_ENABLED", "0") == "1":
+            try:
+                import shap
+
+                def f(x):
+                    inps = self._tokenizer(list(x), return_tensors="pt", truncation=True, padding=True, max_length=512)
+                    with torch.no_grad():
+                        outs = self._model(**inps)
+                        return torch.nn.functional.softmax(outs.logits, dim=-1).numpy()
+
+                explainer = shap.Explainer(f, self._tokenizer)
+                shap_values = explainer([text])
+                token_shap_pairs = []
+                for token, val in zip(shap_values.data[0], shap_values.values[0][:, 1]):
+                    if val > 0 and token.strip() not in ['', '[CLS]', '[SEP]']:
+                        token_shap_pairs.append({
+                            "feature": token.strip(),
+                            "shap_value": round(float(val), 4)
+                        })
+                shap_features = sorted(token_shap_pairs, key=lambda x: x["shap_value"], reverse=True)[:3]
+            except Exception as e:
+                logger.debug(f"[PhishGuard NLP] SHAP unavailable: {e}")
+                shap_features = []
 
         return {
             "nlp_score": round(phishing_prob, 4),
@@ -230,22 +265,52 @@ _ml_service = MultilingualNLPService()
 def analyze_text_with_nlp(text: str) -> dict:
     """
     Analyze text for phishing intent.
-    Automatically routes:
-      - English → fine-tuned DistilBERT
-      - Other   → XLM-RoBERTa zero-shot (100 languages)
+    Routes deterministically:
+      - reliable English  -> fine-tuned local DistilBERT
+      - other/uncertain   -> XLM-RoBERTa zero-shot (100 languages)
+    Uncertain language detection is surfaced via language_reliable=False and
+    routed to the multilingual engine rather than silently treated as English.
     """
-    lang = detect_language(text)
-    logger.info(f"[PhishGuard NLP] Detected language: {lang}")
+    info = detect_language_detailed(text)
+    lang = info["code"] if info["code"] != "unknown" else "en"
+    logger.info(f"[PhishGuard NLP] language={lang} conf={info['confidence']} reliable={info['reliable']}")
 
-    if lang == "en" and _en_service.is_available():
+    result = None
+    route = "xlmr_multilingual"
+    from infra_module.remote_inference import engine_call, engine_configured
+    en_available = (_en_service.is_available()
+                    or engine_configured("NLP_DISTILBERT"))
+    if info["reliable"] and lang == "en" and en_available:
         try:
-            return _en_service.analyze_text(text)
+            result = engine_call(
+                "NLP_DISTILBERT", {"text": text},
+                lambda: _en_service.analyze_text(text))
+            route = "distilbert_en"
         except Exception as e:
             logger.warning(f"[PhishGuard NLP] English model failed ({e}), falling back to multilingual.")
+            result = None
 
-    # Non-English or English model unavailable → multilingual
-    return _ml_service.analyze(text, lang)
+    if result is None:
+        result = engine_call(
+            "NLP_XLMR", {"text": text, "lang": lang},
+            lambda: _ml_service.analyze(text, lang))
+        if route == "distilbert_en":
+            route = "xlmr_fallback_after_en_error"
+        elif not info["reliable"]:
+            route = "xlmr_uncertain_language"
+
+    # Attach deterministic language-routing provenance without breaking the
+    # existing response contract (nlp_score/nlp_risk_level/detected_language).
+    result.setdefault("detected_language", lang)
+    result["language"] = lang
+    result["language_confidence"] = info["confidence"]
+    result["language_reliable"] = info["reliable"]
+    result["language_route"] = route
+    return result
 
 
 def is_nlp_available() -> bool:
-    return _en_service.is_available() or _ml_service.is_available()
+    from infra_module.remote_inference import engine_configured
+    return (_en_service.is_available() or _ml_service.is_available()
+            or engine_configured("NLP_DISTILBERT")
+            or engine_configured("NLP_XLMR"))

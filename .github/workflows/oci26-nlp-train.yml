@@ -1,0 +1,82 @@
+name: oci26-nlp-train
+
+# OCI26 — optional heavy NLP training/evaluation on a free GitHub-hosted
+# runner (ubuntu-latest: 4 vCPU / 16 GB RAM). Dispatch-only: never runs on
+# push/PR. Produces metrics/logs as a private workflow artifact; it does NOT
+# publish model weights or datasets.
+on:
+  workflow_dispatch:
+    inputs:
+      max_train_samples:
+        description: "Max training samples (0 = all 6290)"
+        required: false
+        default: "2000"
+      epochs:
+        description: "Epochs"
+        required: false
+        default: "2"
+      max_length:
+        description: "Max token length"
+        required: false
+        default: "192"
+      eval_samples:
+        description: "Max samples per eval split (0 = all)"
+        required: false
+        default: "1500"
+
+jobs:
+  distilbert-train-eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    defaults:
+      run:
+        working-directory: phishguard/backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install CPU deps
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install \
+            transformers datasets scikit-learn pandas numpy scipy joblib \
+            langdetect beautifulsoup4 lxml psutil requests
+
+      - name: Build OCI25 engineered dataset (public sources only)
+        run: python -m nlp.dataset_engineering.pipeline --out nlp/data/engineered/oci25-ci
+
+      - name: DistilBERT fine-tune (resource-gated)
+        run: |
+          python -m nlp.oci26.train_distilbert \
+            --data-dir nlp/data/engineered/oci25-ci \
+            --output-dir nlp/oci26/models/distilbert_oci26_v1 \
+            --epochs "${{ inputs.epochs }}" \
+            --batch-size 16 --max-length "${{ inputs.max_length }}" \
+            --max-train-samples "${{ inputs.max_train_samples }}" \
+            --torch-threads 4 --min-available-gb 5.0
+
+      - name: Held-out evaluation (test + external_eval)
+        run: |
+          python -m nlp.oci26.evaluate_hf \
+            --mode seqcls --model-name distilbert_oci26_v1 \
+            --model-path nlp/oci26/models/distilbert_oci26_v1 \
+            --data-dir nlp/data/engineered/oci25-ci \
+            --splits test,external_eval \
+            --max-samples "${{ inputs.eval_samples }}" \
+            --threshold 0.5 --batch-size 16 --max-length "${{ inputs.max_length }}" \
+            --min-available-gb 5.0
+
+      - name: Upload metrics/logs (no weights)
+        uses: actions/upload-artifact@v4
+        with:
+          name: oci26-nlp-results
+          path: |
+            phishguard/backend/nlp/oci26/results/
+            phishguard/backend/nlp/oci26/logs/
+            phishguard/backend/nlp/oci26/model_manifest.json
+          if-no-files-found: warn

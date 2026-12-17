@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+ backup/transfer rules. PhishGuard stores no cloud-restorable
+     secrets (analyst token lives in private SharedPreferences which are
+     already excluded from backup by default on modern APIs, and scan
+     history is device-local). Disable both cloud backup and device-to-
+     device transfer explicitly — allowBackup=false covers older releases. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="root" />
+        <exclude domain="database" />
+        <exclude domain="sharedpref" />
+        <exclude domain="external" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="root" />
+        <exclude domain="database" />
+        <exclude domain="sharedpref" />
+        <exclude domain="external" />
+    </device-transfer>
+</data-extraction-rules>

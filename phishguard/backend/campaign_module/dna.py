@@ -157,11 +157,6 @@ def build_dna(ctx: dict[str, Any]) -> dict[str, Any]:
                        ("certificate_fingerprint", cert_fp)) if v is None
     ]
 
-    try:
-        path = urlparse(final_url).path or "/"
-    except Exception:
-        path = "/"
-
     return {
         "version": 2,
         "unavailable_features": unavailable_features,

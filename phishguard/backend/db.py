@@ -265,8 +265,8 @@ async def persistence_state() -> dict:
 
 # (collection, keys, options) — non-unique, justified by real query patterns.
 NON_UNIQUE_INDEXES: list[tuple[str, list, dict]] = [
-    # users: login lookup by username
-    ("users", [("username", 1)], {}),
+    # users.username is covered by uq_users_username (unique); do not
+    # recreate a redundant non-unique twin at startup.
     # hitl_queue: pending-queue scans filter on status; claim/resolve by url
     ("hitl_queue", [("status", 1), ("created_at", -1)], {}),
     ("hitl_queue", [("url", 1), ("status", 1)], {}),
@@ -285,30 +285,61 @@ NON_UNIQUE_INDEXES: list[tuple[str, list, dict]] = [
     ("soc_incidents", [("org_id", 1), ("state", 1), ("created_at", -1)], {}),
     ("soc_incidents", [("org_id", 1), ("assignee", 1)], {}),
     ("soc_incidents", [("org_id", 1), ("severity", 1)], {}),
-    # soc_events: per-incident timeline
-    ("soc_events", [("incident_id", 1), ("created_at", 1)], {}),
+    # soc_events: per-incident timeline (events use ts, not created_at)
+    ("soc_events", [("incident_id", 1), ("ts", 1)], {}),
+    # soc notes/reports: per-incident children + public-id lookups
+    ("soc_notes", [("note_id", 1)], {}),
+    ("soc_notes", [("incident_id", 1), ("created_at", 1)], {}),
+    ("soc_reports", [("report_id", 1)], {}),
+    ("soc_reports", [("incident_id", 1), ("generated_at", -1)], {}),
     # intel_evidence: scan_id lookups + org timelines
     ("intel_evidence", [("scan_id", 1)], {}),
     ("intel_evidence", [("org_id", 1), ("timestamp", -1)], {}),
-    ("analyst_feedback", [("org_id", 1)], {}),
+    # analyst_feedback: scan/analyst dedup lookups (org_id is not populated)
+    ("analyst_feedback", [("scan_id", 1)], {}),
+    ("analyst_feedback", [("scan_id", 1), ("analyst", 1)], {}),
     # webhooks: subscription fan-out + delivery records
     ("webhook_subscriptions", [("org_id", 1)], {}),
+    ("webhook_subscriptions", [("hook_id", 1)], {}),
     ("webhook_deliveries", [("org_id", 1), ("created_at", -1)], {}),
     ("webhook_deliveries", [("hook_id", 1), ("status", 1)], {}),
+    # realtime bus: dedup/delivery-id lookups are unique-indexed separately
+    # (partial), so plain equality lookups still need non-unique plans.
+    ("platform_events", [("dedup_key", 1)], {}),
+    ("platform_events", [("org_id", 1), ("ts", 1), ("event_id", 1)], {}),
+    ("platform_events", [("ts", -1)], {}),
+    ("rt_subscriptions", [("sub_id", 1)], {}),
+    ("rt_subscriptions", [("org_id", 1)], {}),
+    ("rt_deliveries", [("delivery_id", 1)], {}),
+    ("rt_deliveries", [("sub_id", 1), ("status", 1)], {}),
+    ("rt_deliveries", [("status", 1), ("created_at", -1)], {}),
+    ("rt_deliveries", [("org_id", 1), ("created_at", -1)], {}),
     # siem / audit / playbooks / monitoring
     ("siem_configs", [("org_id", 1)], {}),
-    ("siem_exports", [("org_id", 1), ("created_at", -1)], {}),
+    ("siem_exports", [("org_id", 1), ("ts", -1)], {}),
     ("admin_audit", [("org_id", 1), ("ts", -1)], {}),
     ("response_playbooks", [("org_id", 1)], {}),
+    ("response_playbooks", [("playbook_id", 1)], {}),
     ("playbook_executions", [("playbook_id", 1)], {}),
+    ("copilot_responses", [("response_id", 1)], {}),
+    ("copilot_responses", [("incident_id", 1)], {}),
+    ("monitoring_snapshots", [("org_id", 1), ("started_at", -1)], {}),
     ("monitoring_snapshots", [("started_at", -1)], {}),
-    # campaign / graph / behavior / forensic / infra modules
+    # hunt / compliance / forensic
+    ("hunt_searches", [("search_id", 1)], {}),
+    ("hunt_searches", [("org_id", 1), ("updated_at", -1)], {}),
+    ("compliance_exports", [("export_id", 1)], {}),
+    ("compliance_exports", [("org_id", 1), ("generated_at", -1)], {}),
+    ("forensic_reports", [("report_id", 1)], {}),
+    # campaign / graph / behavior / infra modules
     ("campaigns", [("org_id", 1)], {}),
     ("campaign_observations", [("campaign_id", 1)], {}),
+    ("campaign_observations", [("domain", 1), ("recorded_at", -1)], {}),
     ("graph_entities", [("org_id", 1)], {}),
     ("graph_edges", [("org_id", 1)], {}),
+    ("site_snapshots", [("registrable_domain", 1), ("observed_at", -1)], {}),
     ("site_snapshots", [("org_id", 1)], {}),
-    ("forensic_reports", [("org_id", 1)], {}),
+    ("infra_observations", [("registrable_domain", 1), ("observed_at", -1)], {}),
     ("infra_observations", [("org_id", 1)], {}),
 ]
 

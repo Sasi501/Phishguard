@@ -83,7 +83,7 @@ async def _metric_inc(field: str, n: int = 1) -> None:
 async def metrics() -> dict:
     doc = await find_one(METRICS, {"_id": "global"}) or {}
     # Latency: sample emit_ms from the most recent events (bounded).
-    recent = await find_many(EVENTS, {}, limit=200)
+    recent = await find_many(EVENTS, {}, limit=200, sort=[("ts", -1)])
     recent.sort(key=lambda e: e.get("ts") or 0, reverse=True)
     samples = sorted(e["emit_ms"] for e in recent
                      if isinstance(e.get("emit_ms"), (int, float)))[:200]
@@ -240,7 +240,8 @@ async def poll_events(actor: dict, since_ts: Optional[float] = None,
             conds.append({"org_id": oid, "ts": since_ts,
                           "event_id": {"$gt": since_id or ""}})
         q = {"$or": conds}
-    docs = await find_many(EVENTS, q, limit=MAX_EVENTS_PER_POLL * 3)
+    docs = await find_many(EVENTS, q, limit=MAX_EVENTS_PER_POLL * 3,
+                           sort=[("ts", 1), ("event_id", 1)])
     docs = [d for d in docs
             if (not types or d.get("type") in types
                 or "*" in types)]

@@ -27,6 +27,7 @@ from typing import Any, Callable, Optional
 from phase2_store import find_many, find_one, insert_doc, update_one
 from pymongo.errors import DuplicateKeyError
 from domain_module.redirect_unwrapper import validate_url_for_fetch
+from domain_module.url_sanitizer import sanitize_url
 from intelligence_module.evidence import sanitize_evidence_text
 
 logger = logging.getLogger("phishguard.webhooks")
@@ -66,7 +67,8 @@ def _default_transport(url: str, headers: dict, body: bytes) -> tuple[int, bool]
             resp = client.post(url, content=body, headers=headers)
         return resp.status_code, 200 <= resp.status_code < 300
     except Exception as exc:
-        logger.warning("webhook delivery to %s failed: %s", url, exc)
+        logger.warning("webhook delivery to %s failed: %s",
+                       sanitize_url(url), exc)
         return 0, False
 
 

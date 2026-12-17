@@ -26,7 +26,10 @@ NOT SUPPORTED (Static Analysis Limitation):
 """
 
 import logging
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
+
+if TYPE_CHECKING:
+    from bs4 import BeautifulSoup
 
 logger = logging.getLogger("phishguard.credential_guardian")
 

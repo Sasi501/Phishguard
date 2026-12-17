@@ -115,6 +115,7 @@ async def test_guardian_does_not_affect_meta_learner():
     """Test 2: Guardian does not affect meta-learner input (exactly 4 features)."""
     with patch('ensemble_module.fusion_engine.GUARDIAN_READY', True), \
          patch('ensemble_module.fusion_engine.CredentialRiskEngine') as MockGuardian, \
+         patch.dict('os.environ', {'FUSION_META_LEARNER': 'enabled'}), \
          patch('ensemble_module.fusion_engine.get_meta_learner') as mock_meta:
         
         # Mock Guardian

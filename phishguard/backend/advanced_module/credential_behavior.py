@@ -50,7 +50,6 @@ def analyze_credential_behavior(
     }
 
     js_ids = _signal_ids(js_result)
-    dom_ids = _signal_ids(dom_result)
 
     # ── Correlated: credential fields + JS exfil/collection patterns ────
     js_cred = "js_password_reference" in js_ids

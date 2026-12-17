@@ -18,6 +18,9 @@ _CACHE_LOCK = threading.Lock()
 _CACHE = {}
 # Default TTL (seconds) — 6 hours by default (matches README cache guidance)
 _DEFAULT_TTL = int(os.environ.get("REDIRECT_CACHE_TTL_SECONDS", str(6 * 60 * 60)))
+# F04 — hard entry cap: expiry alone is lazy (entries only drop on access),
+# so a burst of distinct URLs could grow the dict without bound.
+_CACHE_MAX_ENTRIES = int(os.environ.get("DOMAIN_CACHE_MAX_ENTRIES", "512"))
 
 
 def _cache_get(key: str):
@@ -40,6 +43,14 @@ def _cache_set(key: str, payload: dict, ttl: int = None):
         ttl = _DEFAULT_TTL
     expires_at = time.time() + ttl
     with _CACHE_LOCK:
+        if key not in _CACHE and len(_CACHE) >= _CACHE_MAX_ENTRIES:
+            # Evict expired entries first, then the soonest-expiring ones.
+            now = time.time()
+            for k in [k for k, (exp, _) in _CACHE.items() if exp < now]:
+                _CACHE.pop(k, None)
+            while len(_CACHE) >= _CACHE_MAX_ENTRIES:
+                oldest = min(_CACHE.items(), key=lambda kv: kv[1][0])
+                _CACHE.pop(oldest[0], None)
         _CACHE[key] = (expires_at, payload)
 
 

@@ -24,6 +24,7 @@ from .changes import diff_infrastructure, infra_signature
 from .limits import (CACHE_TTL, MIN_COLLECT_INTERVAL, MAX_IPS_FOR_ASN,
                      TOTAL_BUDGET)
 from .provenance import UNAVAILABLE, field
+from domain_module.url_sanitizer import sanitize_url
 
 logger = logging.getLogger("phishguard.infra")
 
@@ -269,7 +270,11 @@ async def collect_and_record(url: str, ti_details: Optional[dict] = None,
     "network_analysis":..., "timeline":...}`` (M48 additions are additive;
     analysis failures degrade to an explicit unavailable block).
     """
-    report = await asyncio.to_thread(collect_infrastructure, url)
+    # OCI29 — route through the shared bounded inference pool so infra
+    # collection is admission-controlled and drained on shutdown like every
+    # other engine worker (was unbounded asyncio.to_thread).
+    from . import inference_pool
+    report = await inference_pool.run_inference(collect_infrastructure, url)
     if report.get("status") in ("rejected", "rate_limited"):
         return {"report": report, "signature": None, "diff": None,
                 "stored": False, "network_analysis": None}
@@ -281,7 +286,8 @@ async def collect_and_record(url: str, ti_details: Optional[dict] = None,
     try:
         diff, stored = await record_infrastructure(report, signature)
     except Exception as exc:
-        logger.warning("infra record failed for %s: %s", url, exc)
+        logger.warning("infra record failed for %s: %s",
+                       sanitize_url(url), exc)
         report.setdefault("limitations", []).append(
             f"change_monitoring_unavailable:{type(exc).__name__}")
 
@@ -295,7 +301,8 @@ async def collect_and_record(url: str, ti_details: Optional[dict] = None,
             report, history=history, ti_details=ti_details,
             campaign_matches=campaign_matches)
     except Exception as exc:
-        logger.warning("infra network analysis failed for %s: %s", url, exc)
+        logger.warning("infra network analysis failed for %s: %s",
+                       sanitize_url(url), exc)
         network_analysis = {
             "analyzer": "infra_module.network_intel", "version": "1.0.0",
             "status": "unavailable",

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "PhishGuard",
   "version": "2.0.0",
-  "description": "AI-powered phishing detector with SHAP/Grad-CAM explainability, Gemini 2.5 Pro narrative summaries, on-device ONNX inference, and multilingual detection.",
+  "description": "AI-powered phishing detection with on-device ONNX pre-screening, backend ensemble analysis, explainable AI evidence, and multilingual detection.",
 
   "permissions": [
     "tabs",

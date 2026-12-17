@@ -219,7 +219,8 @@ async def list_incidents(actor: dict, state: Optional[str] = None,
         query["assignee"] = assignee.lower()
     if severity:
         query["severity"] = severity.lower()
-    docs = await find_many(INCIDENTS, query, limit=MAX_LIST)
+    docs = await find_many(INCIDENTS, query, limit=MAX_LIST,
+                           sort=[("updated_at", -1)])
     docs.sort(key=lambda d: (d.get("updated_at") or 0), reverse=True)
     me = actor["username"].lower()
     items = []
@@ -254,21 +255,24 @@ async def get_incident(actor: dict, incident_id: str) -> dict:
 
 async def _timeline(incident_id: str) -> tuple[list[dict], int]:
     evts = await find_many(EVENTS, {"incident_id": incident_id},
-                           limit=MAX_EVENTS_PER_INCIDENT)
+                           limit=MAX_EVENTS_PER_INCIDENT,
+                           sort=[("ts", 1)])
     evts.sort(key=lambda e: e.get("ts") or 0)
     return evts, len(evts)
 
 
 async def _notes_for(incident_id: str) -> list[dict]:
     notes = await find_many(NOTES, {"incident_id": incident_id},
-                            limit=MAX_NOTES_PER_INCIDENT)
+                            limit=MAX_NOTES_PER_INCIDENT,
+                            sort=[("created_at", 1)])
     notes.sort(key=lambda n: n.get("created_at") or 0)
     return [{k: v for k, v in n.items() if not k.startswith("_") or k == "_id"}
             for n in notes]
 
 
 async def _reports_for(incident_id: str) -> list[dict]:
-    reps = await find_many(REPORTS, {"incident_id": incident_id}, limit=50)
+    reps = await find_many(REPORTS, {"incident_id": incident_id}, limit=50,
+                           sort=[("generated_at", -1)])
     return [{"report_id": r.get("report_id"), "generated_at": r.get("generated_at"),
              "generated_by": r.get("generated_by"),
              "verdict": (r.get("verdict") or {}).get("adjudication")}

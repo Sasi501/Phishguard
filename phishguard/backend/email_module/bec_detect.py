@@ -126,7 +126,6 @@ def analyze_bec(parsed: dict, header_result: Optional[dict] = None) -> dict[str,
         addr = (fa.get("address") or "")
         dom = _registrable(_host_of(addr))
         if name and _PERSON_NAME_RE.match(name) and dom:
-            foreign = dom not in reply_domains if reply_domains else False
             sig("person_style_display_name", "info",
                 f"Sender display name '{name[:80]}' resembles a personal name on "
                 f"domain '{dom}'.",
@@ -135,9 +134,6 @@ def analyze_bec(parsed: dict, header_result: Optional[dict] = None) -> dict[str,
     # Correlation escalation: credential_request + urgency + foreign reply-to.
     header_signals = {s["id"] for s in (header_result or {}).get("signals", [])}
     reply_mismatch = "reply_to_domain_mismatch" in header_signals
-    auth_sigs = set()
-    if header_result:
-        pass  # auth signals live in auth_results module, not header_result
 
     cluster = []
     if "financial_request" in hits:

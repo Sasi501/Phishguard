@@ -143,7 +143,7 @@ def register_model(name: str, artifact_src: str, version: Optional[str] = None, 
     try:
         from registry.storage import upload_model_artifact
         storage_uri = upload_model_artifact(name, version, dest_artifact)
-    except Exception as e:
+    except Exception:
         pass
 
     # Write metadata.json

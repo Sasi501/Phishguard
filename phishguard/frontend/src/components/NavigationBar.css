@@ -157,27 +157,19 @@
 .pg-sidebar--collapsed .pg-sidebar__status { justify-content: center; padding: 4px 0; }
 
 /* ---------------------------------------------------------------------------
-   Responsive — sidebar becomes overlay drawer on narrow screens
+   Responsive — sidebar becomes an overlay drawer on narrow screens
    --------------------------------------------------------------------------- */
 @media (max-width: 900px) {
   .pg-sidebar {
-    width: var(--pg-sidebar-w-collapsed);
+    width: var(--pg-sidebar-w);
     transform: translateX(-100%);
     transition: transform .2s ease;
+    box-shadow: var(--pg-shadow-lg);
   }
-  .pg-sidebar--collapsed { transform: translateX(-100%); }
-  /* On mobile keep a slim icon rail visible instead of hiding fully */
-  .pg-sidebar {
-    transform: none;
-    width: var(--pg-sidebar-w-collapsed);
+  .pg-sidebar--mobile-open {
+    transform: translateX(0);
   }
-  .pg-sidebar__logo-text,
-  .pg-sidebar__item-label,
-  .pg-sidebar__group-title,
-  .pg-sidebar__status-text,
-  .pg-sidebar__viewmode { display: none; }
-  .pg-sidebar__brand { justify-content: center; }
-  .pg-sidebar__collapse { display: none; }
-  .pg-sidebar__item { justify-content: center; }
-  .pg-sidebar__footer { align-items: center; }
+  .pg-sidebar--collapsed:not(.pg-sidebar--mobile-open) {
+    width: var(--pg-sidebar-w);
+  }
 }

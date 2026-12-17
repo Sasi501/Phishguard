@@ -200,9 +200,22 @@ def _mem_find_one(collection, query):
     return None
 
 
-def _mem_find_many(collection, query, limit=100):
+def _mem_sort_value(doc: dict, field: str):
+    candidates = _dig_all(doc, field)
+    value = candidates[0] if candidates else None
+    if value is None:
+        return (0, 0, "")
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return (1, 0, value)
+    return (2, 0, str(value))
+
+
+def _mem_find_many(collection, query, limit=100, sort=None):
     out = [doc for doc in _mem_collection(collection).values()
            if _mem_match(doc, query)]
+    for field, direction in reversed(sort or []):
+        out.sort(key=lambda d, f=field: _mem_sort_value(d, f),
+                 reverse=(direction or 1) < 0)
     return out[:limit]
 
 
@@ -312,12 +325,16 @@ async def find_one(collection: str, query: dict) -> Optional[dict]:
     return _mem_find_one(collection, query)
 
 
-async def find_many(collection: str, query: dict, limit: int = 100) -> list[dict]:
+async def find_many(collection: str, query: dict, limit: int = 100,
+                    sort: Optional[list[tuple[str, int]]] = None) -> list[dict]:
     global _memory_reads, _last_backend
     coll = await _mongo_collection(collection)
     if coll is not None:
         try:
-            cursor = coll.find(query).limit(limit)
+            cursor = coll.find(query)
+            if sort:
+                cursor = cursor.sort(sort)
+            cursor = cursor.limit(limit)
             return await cursor.to_list(length=limit)
         except Exception as exc:
             logger.warning("Mongo find.%s failed: %s", collection, exc)
@@ -331,7 +348,7 @@ async def find_many(collection: str, query: dict, limit: int = 100) -> list[dict
         from db import PersistenceUnavailable
         raise PersistenceUnavailable(
             f"MongoDB unavailable — refusing memory read from {collection}")
-    return _mem_find_many(collection, query, limit)
+    return _mem_find_many(collection, query, limit, sort=sort)
 
 
 async def update_one(collection: str, query: dict, update: dict) -> dict:

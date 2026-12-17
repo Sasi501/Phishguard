@@ -7,6 +7,7 @@ import './ScanHistory.css'
 interface ScanHistoryProps {
   entries: ScanEntry[]
   onSelect: (entry: ScanEntry) => void
+  defaultExpanded?: boolean
 }
 
 function formatTimestamp(d: Date): string {
@@ -19,8 +20,8 @@ function truncateUrl(url: string, max: number): string {
   return url.length > max ? url.slice(0, max) + '…' : url
 }
 
-export default function ScanHistory({ entries, onSelect }: ScanHistoryProps) {
-  const [expanded, setExpanded] = useState(false)
+export default function ScanHistory({ entries, onSelect, defaultExpanded = false }: ScanHistoryProps) {
+  const [expanded, setExpanded] = useState(defaultExpanded)
 
   if (entries.length === 0) return null
 

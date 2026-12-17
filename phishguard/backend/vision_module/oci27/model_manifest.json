@@ -1,0 +1,28 @@
+{
+  "manifest": "oci27-vision",
+  "version": "0.1.0",
+  "milestone": "OCI27",
+  "generated_utc": "2026-12-16T15:31:48.954946+00:00",
+  "status": "CANDIDATE_ONLY_NO_PROMOTION",
+  "served_model": {
+    "path": "D:\\Works\\phishguard\\phishguard\\backend\\vision_module\\models\\efficientnet_b3_phishguard.pth",
+    "sha256": "b99c93c0409199ea429454cc52a8f90c9f8dc4b8843a469f144014664efd7815",
+    "status": "PLACEHOLDER_SCAFFOLD — trained on 2 identical images; OCI24 audit + OCI27 eval. NOT production-grade."
+  },
+  "dataset": {
+    "fixtures_manifest": "D:\\Works\\phishguard\\phishguard\\backend\\vision_module\\oci27\\data\\fixtures\\manifest.json",
+    "manifest_sha256": "bea8b03b3ab6f1051ac378c2c2238629341417b11eb7a8e7c6a024809a033a23",
+    "n_fixtures": 576,
+    "leakage_audit_passed": true
+  },
+  "artifacts": [],
+  "rollback": {
+    "procedure": [
+      "OCI27 writes candidates only under backend/vision_module/oci27/models (git-ignored).",
+      "Served weights remain backend/vision_module/models/efficientnet_b3_phishguard.pth — untouched by OCI27.",
+      "To promote a future candidate: stop service, back up vision_module/models to vision_module/models.rollback-<date>, copy candidate state_dict, update provenance/manifest, restart, re-run /api/analyze-vision smoke + OCI27 eval gates.",
+      "Rollback = restore the .rollback-<date> directory."
+    ]
+  },
+  "publication": "No weights, screenshots, or datasets published; fixtures are git-ignored, results are hashes+metrics."
+}

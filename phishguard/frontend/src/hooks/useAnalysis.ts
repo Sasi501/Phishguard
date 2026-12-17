@@ -1,11 +1,14 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { AnalyzeRequest, AnalyzeResponse, UseAnalysisState } from '../types/api'
 import { normalizeAnalyzeResponse } from './analysisResponse'
+import { isTimeoutError } from '../lib/http'
 
 const API_URL = '/api/analyze-ensemble/'
 
 const NETWORK_ERROR_MSG =
   'Unable to reach the analysis server. Check your connection and try again.'
+const TIMEOUT_ERROR_MSG =
+  'The analysis request timed out. The server may be busy — try again.'
 
 interface State {
   loading: boolean
@@ -21,8 +24,11 @@ const INITIAL_STATE: State = {
 
 export default function useAnalysis(): UseAnalysisState {
   const [state, setState] = useState<State>(INITIAL_STATE)
+  const inFlight = useRef(false)
+  const lastRequest = useRef<AnalyzeRequest | null>(null)
 
-  const analyze = async (req: AnalyzeRequest): Promise<void> => {
+  const run = async (req: AnalyzeRequest): Promise<void> => {
+    lastRequest.current = req
     setState({ loading: true, result: null, error: null })
 
     const formData = new FormData()
@@ -30,7 +36,7 @@ export default function useAnalysis(): UseAnalysisState {
     if (req.text)  formData.append('text', req.text)
     if (req.image) formData.append('image', req.image)
 
-    // AbortController for 60-second timeout (Gemini LLM can take up to ~30s)
+    // 60-second deadline — the global fetch guard composes with this signal.
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 60_000)
 
@@ -55,20 +61,44 @@ export default function useAnalysis(): UseAnalysisState {
     } catch (e: unknown) {
       clearTimeout(timer)
 
-      // Classify as network error if AbortError or fetch TypeError
+      // Classify transport failures; TimeoutError comes from the global
+      // fetch guard when a request exceeds its deadline.
       const isNetwork =
+        isTimeoutError(e) ||
         (e instanceof DOMException && e.name === 'AbortError') ||
         (e instanceof TypeError && e.message.toLowerCase().includes('fetch'))
 
-      const message = isNetwork
-        ? NETWORK_ERROR_MSG
-        : (e instanceof Error ? e.message : 'Unexpected error')
+      const message = isTimeoutError(e)
+        ? TIMEOUT_ERROR_MSG
+        : isNetwork
+          ? NETWORK_ERROR_MSG
+          : (e instanceof Error ? e.message : 'Unexpected error')
 
       setState({ loading: false, result: null, error: message })
+    } finally {
+      inFlight.current = false
     }
   }
 
-  const reset = (): void => setState(INITIAL_STATE)
+  const analyze = async (req: AnalyzeRequest): Promise<void> => {
+    // Duplicate-submit guard: one analysis at a time. ScannerPanel also
+    // disables its submit button while loading — this is the second layer.
+    if (inFlight.current) return
+    inFlight.current = true
+    await run(req)
+  }
 
-  return { ...state, analyze, reset }
+  const retry = async (): Promise<void> => {
+    const req = lastRequest.current
+    if (!req || inFlight.current) return
+    inFlight.current = true
+    await run(req)
+  }
+
+  const reset = (): void => {
+    lastRequest.current = null
+    setState(INITIAL_STATE)
+  }
+
+  return { ...state, analyze, retry, reset }
 }

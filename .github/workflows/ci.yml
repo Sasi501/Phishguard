@@ -8,11 +8,29 @@ on:
     branches: [main, develop]
     paths: ['phishguard/**', '.github/workflows/**']
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  backend-lint:
+    name: Backend Python lint (ruff)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: phishguard/backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: pip install ruff==0.17.8
+      # Scope + rules defined in phishguard/backend/ruff.toml.
+      - run: ruff check .
+
   backend-tests:
     name: Backend regression tests
     runs-on: ubuntu-latest
@@ -60,7 +78,9 @@ jobs:
           print('manifest OK')
           PY
       - name: Pytest suite
-        run: python -m pytest tests -x -q
+        # OCI29 — emit JUnit XML so the uploaded test-logs artifact is
+        # actually populated (previously the path never existed).
+        run: python -m pytest tests -x -q --junitxml=test-results.xml
       - name: Upload test logs
         if: always()
         uses: actions/upload-artifact@v4

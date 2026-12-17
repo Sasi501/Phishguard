@@ -1,0 +1,24 @@
+.pg-notfound {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--pg-space-3);
+  padding: var(--pg-space-6) var(--pg-space-4);
+  text-align: center;
+  min-height: 50vh;
+}
+.pg-notfound__logo { display: block; margin-bottom: var(--pg-space-2); }
+.pg-notfound__code {
+  font-family: var(--font-mono);
+  font-size: 64px;
+  font-weight: 700;
+  color: var(--pg-accent);
+  line-height: 1;
+}
+.pg-notfound__title { margin: 0; font-size: 22px; }
+.pg-notfound__text {
+  margin: 0 0 var(--pg-space-3);
+  color: var(--color-text-muted);
+  max-width: 46ch;
+}

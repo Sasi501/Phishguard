@@ -20,6 +20,7 @@ optuna>=3.0
 
 # NLP Engine (Module 2)
 transformers
+sentencepiece>=0.2.1,<0.2.3  # XLM-R tokenizer; 0.2.3 ships protobuf gencode 7.x incompatible with protobuf 5.x
 torch
 datasets
 

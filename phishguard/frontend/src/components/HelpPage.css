@@ -1,0 +1,22 @@
+.pg-help {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pg-space-4);
+  max-width: 860px;
+  width: 100%;
+}
+.pg-help__section { overflow: hidden; }
+.pg-help__body p { margin: 0 0 var(--pg-space-3); color: var(--color-text-muted); line-height: 1.6; }
+.pg-help__body p:last-child { margin-bottom: 0; }
+.pg-help__body strong { color: var(--color-text); }
+.pg-help__list { margin: 0; padding-left: 1.2rem; color: var(--color-text-muted); line-height: 1.7; }
+.pg-help__list li { margin-bottom: var(--pg-space-2); }
+.pg-help__muted { color: var(--color-text-muted); font-size: 13px; }
+.pg-help__brand {
+  display: flex;
+  align-items: center;
+  gap: var(--pg-space-2);
+  color: var(--color-text);
+  font-weight: 600;
+}
+.pg-help__brand img { display: block; }

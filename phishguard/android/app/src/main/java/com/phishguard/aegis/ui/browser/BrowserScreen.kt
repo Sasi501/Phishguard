@@ -316,7 +316,7 @@ fun BrowserScreen(initialUrl: String?, onBack: () -> Unit) {
                     title = "PHISHING SITE BLOCKED",
                     body = "PhishGuard flagged ${p.nav.display} as phishing " +
                         "(risk: ${p.nav.level ?: "unknown"}). It will not be opened in-app.",
-                    color = Color(0xFFE53935),
+                    color = PhisGuardColors.Red,
                 ) {
                     OutlinedButton(
                         onClick = { openExternal(p.nav.target) },
@@ -337,7 +337,7 @@ fun BrowserScreen(initialUrl: String?, onBack: () -> Unit) {
                     title = "SUSPICIOUS SITE",
                     body = "PhishGuard flagged ${p.nav.display} as suspicious " +
                         "(risk: ${p.nav.level ?: "unknown"}). Proceed only if you trust this site.",
-                    color = Color(0xFFFB8C00),
+                    color = PhisGuardColors.Amber,
                 ) {
                     Button(onClick = { vm.proceed() }, modifier = Modifier.fillMaxWidth()) {
                         Text("PROCEED ANYWAY")

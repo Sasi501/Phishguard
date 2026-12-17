@@ -1,2 +1,0 @@
-Subject: Your invoice is ready
-Please verify your account at https://example.com/login to avoid suspension.

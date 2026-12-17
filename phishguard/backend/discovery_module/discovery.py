@@ -65,7 +65,6 @@ def assess_discovery(context: dict) -> dict:
     redirect = context.get("redirect_analysis") or {}
     guardian = context.get("guardian") or {}
     ti = context.get("ti_details") or {}
-    domain_signals = context.get("domain_signals") or []
 
     # ── Infrastructure signals ────────────────────────────────────────────
     age = _num(metadata.get("age_days"))

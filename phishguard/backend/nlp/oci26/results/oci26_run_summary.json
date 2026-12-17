@@ -1,0 +1,47 @@
+{
+  "milestone": "OCI26",
+  "utc": "2026-12-16T15:04:08.076061+00:00",
+  "resource_snapshot": {
+    "utc": "2026-12-16T15:04:05.852067+00:00",
+    "ram_total_gb": 8.28,
+    "ram_available_gb": 0.71,
+    "ram_used_percent": 91.5,
+    "process_rss_mb": 86.8,
+    "torch_available": true
+  },
+  "dataset": {
+    "data_dir": "D:\\Works\\phishguard\\phishguard\\backend\\nlp\\data\\engineered\\oci25-final",
+    "manifest_sha256": "776497afb4c4487bb2b42c8f9f5da4fba6894d1b39ccf6d873d7a150d00f9754"
+  },
+  "components": {
+    "tfidf_logreg": {
+      "status": "COMPLETED",
+      "metrics": "D:\\Works\\phishguard\\phishguard\\backend\\nlp\\oci26\\results\\tfidf_logreg_v1_metrics.json",
+      "model_artifact": {
+        "path": "D:\\Works\\phishguard\\phishguard\\backend\\nlp\\oci26\\models\\tfidf_logreg_v1.joblib",
+        "sha256": "54462ad64d91e654f42ef900e491ff2f14abf51bf66a7dd88cfdb7611539940b",
+        "bytes": 3334368
+      },
+      "test_f1": 0.9756722151088348,
+      "external_eval_f1": 0.6829360575104049,
+      "threshold": 0.43999999999999995
+    },
+    "distilbert_finetune": {
+      "status": "BLOCKED",
+      "reason": "insufficient RAM (0.71GB available < 6.0GB required)",
+      "script": "backend/nlp/oci26/train_distilbert.py",
+      "command": "py -3 -m nlp.oci26.train_distilbert --plan-only  # then run on >=6GB host"
+    },
+    "distilbert_existing_eval": {
+      "status": "BLOCKED",
+      "reason": "insufficient RAM (0.71GB available < 4.0GB required)",
+      "script": "backend/nlp/oci26/evaluate_hf.py --mode seqcls --model-path nlp/models"
+    },
+    "xlmr_zero_shot_eval": {
+      "status": "BLOCKED",
+      "reason": "insufficient RAM (0.71GB available < 5.0GB required) or model ~2.2GB",
+      "script": "backend/nlp/oci26/evaluate_hf.py --mode xlmr",
+      "note": "Polarity defect fixed in evaluate_hf (label lookup) and nlp_service; eval still pending resources."
+    }
+  }
+}

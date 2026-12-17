@@ -333,7 +333,6 @@ def _call_llm(prompt: str) -> Optional[str]:
             return None
         model = os.environ.get("PHISHGUARD_COPILOT_MODEL",
                                os.environ.get("GEMINI_MODEL", "gemini-1.5-flash"))
-        last_err = None
         for key in keys[:3]:
             try:
                 client = genai.Client(api_key=key)
@@ -342,8 +341,8 @@ def _call_llm(prompt: str) -> Optional[str]:
                 text = (resp.text or "").strip()
                 if text:
                     return text
-            except Exception as exc:  # noqa: BLE001 — failover by design
-                last_err = exc
+            except Exception:  # noqa: BLE001 — failover by design
+                pass
         return None
     except Exception:
         return None
@@ -446,10 +445,19 @@ async def ask(actor: dict, incident_id: str, question: str) -> dict:
 
 
 async def _run_blocking(fn, *args):
-    """Run a sync callable off the event loop (LLM call is blocking)."""
-    import asyncio
-    loop = asyncio.get_event_loop()
-    return await loop.run_in_executor(None, lambda: fn(*args))
+    """Run a sync callable off the event loop (LLM call is blocking).
+
+    OCI29 — routed through the shared bounded inference pool so copilot
+    LLM calls get the same admission control, pending accounting, queued-
+    future cancellation and shutdown drain as every other engine worker
+    (previously the unbounded default executor)."""
+    from infra_module import inference_pool
+    try:
+        return await inference_pool.run_inference(fn, *args)
+    except inference_pool.InferenceBusy:
+        # Pool saturated / shutting down — honour the safe-fallback
+        # contract (deterministic template answer) instead of a 500.
+        return None
 
 
 async def record_feedback(actor: dict, response_id: str, rating: str,

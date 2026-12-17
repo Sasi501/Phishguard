@@ -6,19 +6,19 @@ import { getValidToken, setToken, clearToken, migrateLegacyToken } from './authS
 const STATE_CONFIG = {
   safe: {
     emoji: "✓",
-    label: "SYSTEM SAFE",
+    label: "SAFE",
     sub: "The backend completed an analysis and returned a safe ensemble result.",
     dotClass: "safe",
   },
   suspicious: {
     emoji: "⚠",
-    label: "REVIEW REQUIRED",
+    label: "SUSPICIOUS",
     sub: "The backend ensemble result requires review.",
     dotClass: "suspicious",
   },
   phishing: {
     emoji: "✕",
-    label: "THREAT DETECTED",
+    label: "PHISHING",
     sub: "The backend ensemble result classified this URL as phishing.",
     dotClass: "phishing",
   },
@@ -42,7 +42,7 @@ const STATE_CONFIG = {
   },
   unavailable: {
     emoji: "?",
-    label: "ANALYSIS UNAVAILABLE",
+    label: "UNAVAILABLE",
     sub: "No final ensemble score was returned.",
     dotClass: "error",
   },
@@ -281,40 +281,87 @@ function renderLocalPreScreen(preScreen) {
 
 async function handleAuth(action) {
   const username = document.getElementById("auth-username").value.trim();
-  const password = document.getElementById("auth-password").value.trim();
+  const password = document.getElementById("auth-password").value;
   const errorDiv = document.getElementById("auth-error");
-  
+  const loginBtn = document.getElementById("auth-login-btn");
+  const registerBtn = document.getElementById("auth-register-btn");
+
   if (!username || !password) {
     errorDiv.textContent = "Please enter username and password";
     return;
   }
-  
-  errorDiv.textContent = "Loading...";
+  if (password.length > 512) {
+    errorDiv.textContent = "Password is too long";
+    return;
+  }
+  if (loginBtn.disabled) return; // request already in flight
+
+  // DEP-01.1 — one submission at a time; buttons stay disabled until the
+  // request settles so a slow backend cannot be double-submitted.
+  loginBtn.disabled = true;
+  registerBtn.disabled = true;
+  errorDiv.textContent = "Authenticating…";
   try {
     const cfg = await resolveBackendConfig();
+    const body = { username, password };
+    // Invite-mode registration: an operator may store an invite code under
+    // pg_invite_code (chrome.storage.local); sent only when present.
+    if (action === "register") {
+      try {
+        const stored = await chrome.storage.local.get("pg_invite_code");
+        if (stored?.pg_invite_code) body.invite_code = stored.pg_invite_code;
+      } catch { /* storage unavailable — register without code */ }
+    }
     const res = await fetch(`${cfg.apiBaseUrl}/${action}/`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username, password })
+      body: JSON.stringify(body)
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      errorDiv.textContent = data.error || (data.non_field_errors && data.non_field_errors[0]) || "Authentication failed";
+      // FastAPI errors use {detail}; legacy shapes use {error} /
+      // {non_field_errors}. Surface the server's sanitized message.
+      errorDiv.textContent =
+        (typeof data.detail === "string" && data.detail) ||
+        data.error ||
+        (Array.isArray(data.non_field_errors) && data.non_field_errors[0]) ||
+        (res.status === 429
+          ? "Too many attempts — wait and try again"
+          : res.status === 403
+            ? "Registration is not permitted on this server"
+            : "Authentication failed");
       return;
     }
-    
-    // Save token (session-scoped storage — M36)
+
+    // Save token (session-scoped storage — M36). Never logged.
     await setToken(data.token);
     document.getElementById("auth-overlay").style.display = "none";
-    // Trigger a rescan of current tab if needed or just re-init
     init();
   } catch (e) {
     errorDiv.textContent = "Network error. Is the server running?";
+  } finally {
+    loginBtn.disabled = false;
+    registerBtn.disabled = false;
   }
 }
 
 document.getElementById("auth-login-btn").addEventListener("click", () => handleAuth("login"));
 document.getElementById("auth-register-btn").addEventListener("click", () => handleAuth("register"));
+
+// Password visibility toggle + Enter-to-authenticate (UI polish only).
+const authPassword = document.getElementById("auth-password");
+const authEye = document.getElementById("auth-eye");
+authEye.addEventListener("click", () => {
+  const show = authPassword.type === "password";
+  authPassword.type = show ? "text" : "password";
+  authEye.setAttribute("aria-label", show ? "Hide password" : "Show password");
+  authEye.title = show ? "Hide password" : "Show password";
+});
+for (const field of [document.getElementById("auth-username"), authPassword]) {
+  field.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") handleAuth("login");
+  });
+}
 
 const logoutButton = document.getElementById("logout-button");
 logoutButton.addEventListener("click", async () => {
@@ -434,6 +481,31 @@ document.getElementById("retry-button").addEventListener("click", () => {
   requestActiveTabScan(true);
 });
 
+// DEP-01.1 — reflect the backend's registration policy on the
+// "Initialize Account" button. The mode string is public health info;
+// the authoritative check still happens server-side at /api/register/.
+async function applyRegistrationMode() {
+  const btn = document.getElementById("auth-register-btn");
+  try {
+    const cfg = await resolveBackendConfig();
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 5000);
+    const res = await fetch(cfg.healthUrl, { signal: ctrl.signal });
+    clearTimeout(timer);
+    if (!res.ok) return;
+    const health = await res.json();
+    const mode = health?.auth?.registration_mode;
+    if (mode === "disabled") {
+      btn.disabled = true;
+      btn.title = "Registration is disabled on this server";
+      btn.textContent = "Registration Disabled";
+    }
+  } catch {
+    // Backend unreachable — leave the button enabled; /api/register/
+    // will return an honest error if it is attempted.
+  }
+}
+
 // Recheck backend health and analyze the current tab whenever the popup opens.
 async function init() {
   try {
@@ -441,6 +513,7 @@ async function init() {
     const tokenValid = Boolean(await getValidToken());
     logoutButton.style.display = tokenValid ? "inline-block" : "none";
     document.getElementById("auth-overlay").style.display = tokenValid ? "none" : "flex";
+    void applyRegistrationMode();
     await requestActiveTabScan(false);
   } catch (err) {
     console.error("PhishGuard popup error:", err);

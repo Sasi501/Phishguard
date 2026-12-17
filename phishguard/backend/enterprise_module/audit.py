@@ -42,7 +42,8 @@ async def history(org_id: Optional[str] = None,
                   limit: int = 100) -> dict:
     limit = max(1, min(int(limit or 100), MAX_AUDIT_READ))
     query = {"org_id": org_id} if org_id else {}
-    docs = await find_many(AUDIT_COLLECTION, query, limit=limit)
+    docs = await find_many(AUDIT_COLLECTION, query, limit=limit,
+                           sort=[("ts", -1)])
     docs.sort(key=lambda d: d.get("ts") or 0, reverse=True)
     return {"count": len(docs),
             "records": [{k: v for k, v in d.items() if not k.startswith("_")

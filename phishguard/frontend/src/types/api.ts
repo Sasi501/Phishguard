@@ -177,5 +177,7 @@ export interface UseAnalysisState {
   result: AnalyzeResponse | null
   error: string | null
   analyze: (req: AnalyzeRequest) => Promise<void>
+  /** Re-run the most recent request after a failure. No-op if none. */
+  retry: () => Promise<void>
   reset: () => void
 }

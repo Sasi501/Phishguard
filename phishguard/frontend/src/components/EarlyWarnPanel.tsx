@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import AccessGate from './AccessGate'
 import './SocPanel.css'
 
 /* M54 — Campaign early-warning dashboard.
@@ -27,7 +28,7 @@ type Dashboard = {
 }
 type EvalResult = Record<string, unknown>
 
-export default function EarlyWarnPanel() {
+export default function EarlyWarnPanel({ onGuest }: { onGuest?: () => void }) {
   const [token, setToken] = useState<string | null>(null)
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -126,16 +127,17 @@ export default function EarlyWarnPanel() {
 
   if (!token) {
     return (
-      <section className="soc-panel glass-card">
-        <h2>Campaign Early Warning</h2>
-        <p>Sign in with an analyst account to view emerging campaign candidates.</p>
-        <div className="soc-login">
-          <input value={username} onChange={e => setUsername(e.target.value)} placeholder="Username" />
-          <input type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="Password" />
-          <button onClick={login}>Sign in</button>
-        </div>
-        {authError && <p className="soc-error">{authError}</p>}
-      </section>
+      <AccessGate
+        title="Campaign Early Warning"
+        description="Emerging campaign candidates and predictive indicators require an analyst account. Guest users can still run public URL scans from the dashboard."
+        username={username}
+        password={password}
+        onUsernameChange={setUsername}
+        onPasswordChange={setPassword}
+        onLogin={login}
+        authError={authError}
+        onGuest={onGuest}
+      />
     )
   }
 

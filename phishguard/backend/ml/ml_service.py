@@ -31,6 +31,10 @@ class MLPredictor:
     _model = None
     _metrics = None
     _load_lock = threading.Lock()
+    # OCI29 — TreeExplainer construction is the expensive part of SHAP;
+    # build it once and reuse (it is stateless for shap_values calls).
+    _shap_explainer = None
+    _shap_lock = threading.Lock()
 
     def __new__(cls):
         if cls._instance is None:
@@ -76,8 +80,16 @@ class MLPredictor:
                 self._metrics = json.load(f)
 
     def predict(self, url: str) -> dict:
+        """Predict via the configured remote service when enabled, else
+        the in-process CatBoost model. See infra_module.remote_inference."""
+        from infra_module.remote_inference import engine_call
+        return engine_call(
+            "URL_ML", {"url": url},
+            lambda: self._predict_local(url))
+
+    def _predict_local(self, url: str) -> dict:
         """
-        Predict phishing probability for a single URL.
+        Predict phishing probability for a single URL (local CatBoost).
 
         Returns:
             {
@@ -109,51 +121,66 @@ class MLPredictor:
             risk_level = "safe"
 
         # SHAP Explainability Integration
-        try:
-            import shap
-            explainer = shap.TreeExplainer(self._model)
-            shap_vals = explainer.shap_values([feature_values])[0]
-            
-            # Combine feature names, values, and their SHAP contributions
-            shap_contributions = [
-                {
-                    "feature": name,
-                    "value": features[name],
-                    "shap_value": round(float(val), 4),
-                }
-                for name, val in zip(model_names, shap_vals)
-            ]
-            
-            # For phishing, we want to explain what pushed the score UP (positive shap_value)
-            top_features = sorted(
-                [f for f in shap_contributions if f["shap_value"] > 0],
-                key=lambda x: x["shap_value"],
-                reverse=True,
-            )[:3] # Top 3 SHAP features
-            
-            if not top_features:
-                # Fallback to absolute magnitude if nothing pushed it up significantly
+        # OCI29 — ML_SHAP_ENABLED=0 disables SHAP entirely (returns an empty
+        # shap_features list rather than silently substituting importance).
+        # The explainer is built once under _shap_lock; per-call cost is a
+        # single-row shap_values evaluation.
+        shap_enabled = os.environ.get("ML_SHAP_ENABLED", "1") != "0"
+        top_features = []
+        if shap_enabled:
+            try:
+                import shap
+                if self._shap_explainer is None:
+                    with self._shap_lock:
+                        if self._shap_explainer is None:
+                            self._shap_explainer = shap.TreeExplainer(self._model)
+                shap_vals = self._shap_explainer.shap_values([feature_values])[0]
+
+                # Combine feature names, values, and their SHAP contributions
+                shap_contributions = [
+                    {
+                        "feature": name,
+                        "value": features[name],
+                        "shap_value": round(float(val), 4),
+                        "explanation_method": "shap",
+                    }
+                    for name, val in zip(model_names, shap_vals)
+                ]
+
+                # For phishing, we want to explain what pushed the score UP (positive shap_value)
                 top_features = sorted(
-                    shap_contributions,
-                    key=lambda x: abs(x["shap_value"]),
+                    [f for f in shap_contributions if f["shap_value"] > 0],
+                    key=lambda x: x["shap_value"],
                     reverse=True,
-                )[:3]
-                
-        except ImportError:
-            # Fallback if shap isn't installed
-            feature_importance = self._model.get_feature_importance()
-            top_features = sorted(
-                [
+                )[:3]  # Top 3 SHAP features
+
+                if not top_features:
+                    # Fallback to absolute magnitude if nothing pushed it up significantly
+                    top_features = sorted(
+                        shap_contributions,
+                        key=lambda x: abs(x["shap_value"]),
+                        reverse=True,
+                    )[:3]
+
+            except ImportError:
+                # shap isn't installed — fall back to model feature
+                # importance, explicitly labelled so consumers cannot
+                # mistake it for per-input SHAP attributions.
+                feature_importance = self._model.get_feature_importance()
+                top_features = [
                     {
                         "feature": name,
                         "value": features[name],
                         "importance": round(float(imp), 2),
+                        "explanation_method": "catboost_feature_importance",
                     }
-                    for name, imp in zip(model_names, feature_importance)
-                ],
-                key=lambda x: x.get("importance", 0),
-                reverse=True,
-            )[:3]
+                    for name, imp in sorted(
+                        zip(model_names, feature_importance),
+                        key=lambda kv: float(kv[1]),
+                        reverse=True,
+                    )[:3]
+                ]
+        # ML_SHAP_ENABLED=0 → shap_features stays [] (honest "no explanation").
 
         return {
             "ml_score": round(phishing_prob, 4),
@@ -188,5 +215,6 @@ def predict_url(url: str) -> dict:
 
 
 def is_ml_available() -> bool:
-    """Check if the ML model is ready."""
-    return _predictor.is_available()
+    """Check if the ML model is ready (local weights or configured remote)."""
+    from infra_module.remote_inference import engine_configured
+    return _predictor.is_available() or engine_configured("URL_ML")

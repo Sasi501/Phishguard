@@ -237,6 +237,32 @@ class TestRetention:
         assert res2["archived"] == 0
 
     @pytest.mark.asyncio
+    async def test_retention_apply_is_org_scoped(self):
+        await _seed()
+        now = time.time()
+        await phase2_store.insert_doc("webhook_deliveries", {
+            "_id": "d-b-old", "delivery_id": "d-b-old", "hook_id": "h9",
+            "org_id": "orgB", "event": "incident.created",
+            "status": "failed", "created_at": now - 400 * 86400,
+            "attempts": 3})
+        pol = await retention_mod.create_policy(
+            ALICE, "webhook_deliveries", retain_days=30)
+        pid = pol["policy"]["policy_id"]
+
+        ev = await retention_mod.evaluate(ALICE, pid)
+        assert ev["policies"][0]["eligible"] == 1
+        assert ev["policies"][0]["sample_ids"] == ["d1"]
+
+        res = await retention_mod.apply(ALICE, pid)
+        assert res["archived"] == 1
+        docs = await phase2_store.find_many("webhook_deliveries", {}, limit=10)
+        org_b = next(d for d in docs if d["_id"] == "d-b-old")
+        assert "retention_state" not in org_b
+        arcs = await phase2_store.find_many("webhook_deliveries_archive", {},
+                                            limit=10)
+        assert all(a.get("org_id") == "orgA" for a in arcs)
+
+    @pytest.mark.asyncio
     async def test_retention_tenant_isolation(self):
         await _seed()
         pol = await retention_mod.create_policy(

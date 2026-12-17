@@ -186,6 +186,7 @@ class FusionEngineTests(unittest.IsolatedAsyncioTestCase):
              patch('ensemble_module.fusion_engine.analyze_domain', return_value=domain_result), \
              patch('ensemble_module.fusion_engine.analyze_text_with_nlp', return_value={'nlp_score': 0.2}), \
              patch('ensemble_module.fusion_engine.analyze_image_with_vision', return_value={'vision_score': 0.3}), \
+             patch.dict('os.environ', {'FUSION_META_LEARNER': 'enabled'}), \
              patch('ensemble_module.fusion_engine.get_meta_learner', return_value=classifier):
             result = await fusion_engine.calculate_ensemble_score(
                 'https://example.com',
@@ -239,6 +240,7 @@ class FusionEngineTests(unittest.IsolatedAsyncioTestCase):
              patch('ensemble_module.fusion_engine.analyze_domain', return_value=domain_result), \
              patch('ensemble_module.fusion_engine.analyze_text_with_nlp', return_value={'nlp_score': 0.2}), \
              patch('ensemble_module.fusion_engine.analyze_image_with_vision', return_value={'vision_score': 0.3}), \
+             patch.dict('os.environ', {'FUSION_META_LEARNER': 'enabled'}), \
              patch('ensemble_module.fusion_engine.get_meta_learner', return_value=classifier):
             result = await fusion_engine.calculate_ensemble_score(
                 'https://example.com',

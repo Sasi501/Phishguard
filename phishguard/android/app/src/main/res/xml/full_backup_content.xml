@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 6–11 (API 26–30) backup rules. allowBackup=false already disables
+     Auto Backup entirely; this file exists so the manifest declares the
+     exclusion explicitly for lint and future maintainers. -->
+<full-backup-content>
+    <exclude domain="root" />
+    <exclude domain="database" />
+    <exclude domain="sharedpref" />
+    <exclude domain="external" />
+</full-backup-content>

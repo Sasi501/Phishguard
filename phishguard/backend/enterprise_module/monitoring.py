@@ -16,6 +16,7 @@ and testable.
 
 import time
 import uuid
+from typing import Optional
 
 from phase2_store import find_many, insert_doc
 
@@ -107,7 +108,14 @@ async def run_cycle(org_id: str = "") -> dict:
     return report
 
 
-async def latest(limit: int = 20) -> dict:
-    docs = await find_many(SNAPSHOTS, {}, limit=limit)
+async def latest(ctx: Optional[dict] = None, limit: int = 20) -> dict:
+    if ctx is None:
+        query: dict = {}
+    else:
+        org_id = ctx.get("org_id") or "default"
+        query = {"$or": [{"org_id": org_id}, {"org_id": None},
+                         {"org_id": {"$exists": False}}]}
+    docs = await find_many(SNAPSHOTS, query, limit=limit,
+                           sort=[("started_at", -1)])
     docs.sort(key=lambda d: d.get("started_at") or 0, reverse=True)
     return {"count": len(docs), "snapshots": docs}

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import AccessGate from './AccessGate'
 import './SocPanel.css'
 import './GlobalDashboard.css'
 
@@ -100,7 +101,7 @@ function Section({ title, children, unavailable }: { title: string; children: Re
   )
 }
 
-export default function GlobalDashboard() {
+export default function GlobalDashboard({ onGuest }: { onGuest?: () => void }) {
   const [token, setToken] = useState<string | null>(null)
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -169,16 +170,17 @@ export default function GlobalDashboard() {
 
   if (!token) {
     return (
-      <section className="soc-panel glass-card">
-        <h2>Global Threat Dashboard</h2>
-        <p>Sign in with an analyst account to view the unified intelligence overview.</p>
-        <div className="soc-login">
-          <input value={username} onChange={e => setUsername(e.target.value)} placeholder="Username" />
-          <input type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="Password" />
-          <button onClick={login}>Sign in</button>
-        </div>
-        {authError && <p className="soc-error">{authError}</p>}
-      </section>
+      <AccessGate
+        title="Global Threat Dashboard"
+        description="The unified intelligence overview — detections, incidents, campaigns and infrastructure — requires an analyst account. Guest users can still run public URL scans from the dashboard."
+        username={username}
+        password={password}
+        onUsernameChange={setUsername}
+        onPasswordChange={setPassword}
+        onLogin={login}
+        authError={authError}
+        onGuest={onGuest}
+      />
     )
   }
 

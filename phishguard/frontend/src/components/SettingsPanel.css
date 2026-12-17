@@ -216,3 +216,73 @@
     }
   }
 }
+
+/* ---------------------------------------------------------------------------
+   Page mode — Settings rendered as a routed page instead of a floating panel
+   --------------------------------------------------------------------------- */
+.settings-page {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+}
+.settings-page .settings-panel {
+  position: static;
+  width: 100%;
+  max-width: 560px;
+  animation: none;
+  background: var(--pg-bg-surface);
+  border: 1px solid var(--pg-border);
+  box-shadow: var(--pg-shadow-sm);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* ---------------------------------------------------------------------------
+   Round 2 — organized settings sections + theme switcher
+   --------------------------------------------------------------------------- */
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pg-space-3);
+  padding-bottom: var(--pg-space-4);
+  border-bottom: 1px solid var(--pg-border-subtle);
+}
+.settings-section:last-child { border-bottom: none; padding-bottom: 0; }
+.settings-section__title {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+.settings-theme {
+  display: flex;
+  gap: 6px;
+}
+.settings-theme__btn {
+  flex: 1;
+  padding: 7px 0;
+  border: 1px solid var(--pg-border-strong);
+  border-radius: var(--pg-radius-sm);
+  background: var(--pg-bg-surface-2);
+  color: var(--color-text-muted);
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background .12s ease, border-color .12s ease, color .12s ease;
+}
+.settings-theme__btn:hover { color: var(--color-text); border-color: var(--pg-accent); }
+.settings-theme__btn--active {
+  background: var(--pg-accent-strong);
+  border-color: var(--pg-accent-strong);
+  color: #06121f;
+  font-weight: 600;
+}
+.settings-panel__hint {
+  display: block;
+  font-size: 12px;
+  color: var(--color-text-muted);
+  line-height: 1.5;
+}

@@ -327,8 +327,8 @@ fun SettingsScreen(onBack: () -> Unit) {
             }
 
             SectionCard("ABOUT") {
-                Text("PhishGuard Aegis — Android client", style = MaterialTheme.typography.bodyMedium)
-                Text("Version 1.0.0", style = MaterialTheme.typography.bodySmall, color = PhisGuardColors.Muted)
+                Text("PhishGuard — Android client", style = MaterialTheme.typography.bodyMedium)
+                Text("Version ${com.phishguard.aegis.BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall, color = PhisGuardColors.Muted)
                 Text("Backend: ${state.baseUrl}", style = MaterialTheme.typography.bodySmall, color = PhisGuardColors.Muted)
             }
         }

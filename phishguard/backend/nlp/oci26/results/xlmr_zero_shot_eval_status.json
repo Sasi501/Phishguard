@@ -1,0 +1,13 @@
+{
+  "status": "BLOCKED",
+  "reason": "xlmr_zero_shot: 0.71GB available < 5.0GB required",
+  "snapshot": {
+    "utc": "2026-12-16T15:05:14.460788+00:00",
+    "ram_total_gb": 8.28,
+    "ram_available_gb": 0.71,
+    "ram_used_percent": 91.4,
+    "process_rss_mb": 81.1,
+    "torch_available": true
+  },
+  "utc": "2026-12-16T15:05:16.287947+00:00"
+}

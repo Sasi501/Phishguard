@@ -1,0 +1,169 @@
+{
+  "eval": "oci28_labelled_url_only_ensemble",
+  "utc": "2026-12-16T16:02:33.604662+00:00",
+  "dataset": {
+    "path": "D:\\Works\\phishguard\\phishguard\\backend\\ml\\data\\dataset.csv",
+    "sha256": "6ccd2528fa97975264099f910f0539e0501cdf7761b4c8c901ad666db7b996fd",
+    "n_sampled": 500,
+    "per_class": 250,
+    "seed": 28,
+    "caveat": "CatBoost training corpus — ml scores optimistic; measures fusion passthrough, not engine accuracy."
+  },
+  "engines": {
+    "ml": "real predict_url (CatBoost+SHAP)",
+    "nlp": "not_applicable (no text)",
+    "vision": "not_applicable (no image)",
+    "domain": "stubbed unavailable (network required)",
+    "meta_learner": "not triggered (<3 measured engines)"
+  },
+  "n_scored": 500,
+  "n_errors": 0,
+  "passthrough": {
+    "max_abs_ensemble_minus_ml": 1.1102230246251565e-16,
+    "mean_abs_delta": 0.0
+  },
+  "ensemble_metrics_at_0.5": {
+    "n": 500,
+    "positives": 250,
+    "threshold": 0.5,
+    "tp": 237,
+    "fp": 2,
+    "tn": 248,
+    "fn": 13,
+    "precision": 0.9916317991631799,
+    "recall": 0.948,
+    "f1": 0.9693251533742331,
+    "fpr": 0.008,
+    "fnr": 0.052,
+    "accuracy": 0.97,
+    "brier_score": 0.02287684882,
+    "roc_auc": 0.990424,
+    "pr_auc": 0.9936134461667695,
+    "ece_15bin": 0.02055540000000007
+  },
+  "ml_only_metrics_at_0.5": {
+    "n": 500,
+    "positives": 250,
+    "threshold": 0.5,
+    "tp": 237,
+    "fp": 2,
+    "tn": 248,
+    "fn": 13,
+    "precision": 0.9916317991631799,
+    "recall": 0.948,
+    "f1": 0.9693251533742331,
+    "fpr": 0.008,
+    "fnr": 0.052,
+    "accuracy": 0.97,
+    "brier_score": 0.022876848820000004,
+    "roc_auc": 0.990424,
+    "pr_auc": 0.9936134461667695
+  },
+  "reliability_bins": [
+    {
+      "bin": 0,
+      "lo": 0.0,
+      "hi": 0.1,
+      "n": 243,
+      "mean_score": 0.0126,
+      "empirical_rate": 0.0247
+    },
+    {
+      "bin": 1,
+      "lo": 0.1,
+      "hi": 0.2,
+      "n": 7,
+      "mean_score": 0.1206,
+      "empirical_rate": 0.1429
+    },
+    {
+      "bin": 2,
+      "lo": 0.2,
+      "hi": 0.3,
+      "n": 3,
+      "mean_score": 0.2526,
+      "empirical_rate": 0.6667
+    },
+    {
+      "bin": 3,
+      "lo": 0.3,
+      "hi": 0.4,
+      "n": 5,
+      "mean_score": 0.3684,
+      "empirical_rate": 0.2
+    },
+    {
+      "bin": 4,
+      "lo": 0.4,
+      "hi": 0.5,
+      "n": 3,
+      "mean_score": 0.4338,
+      "empirical_rate": 1.0
+    },
+    {
+      "bin": 5,
+      "lo": 0.5,
+      "hi": 0.6,
+      "n": 2,
+      "mean_score": 0.5857,
+      "empirical_rate": 1.0
+    },
+    {
+      "bin": 6,
+      "lo": 0.6,
+      "hi": 0.7,
+      "n": 5,
+      "mean_score": 0.6429,
+      "empirical_rate": 0.6
+    },
+    {
+      "bin": 7,
+      "lo": 0.7,
+      "hi": 0.8,
+      "n": 4,
+      "mean_score": 0.7671,
+      "empirical_rate": 1.0
+    },
+    {
+      "bin": 8,
+      "lo": 0.8,
+      "hi": 0.9,
+      "n": 6,
+      "mean_score": 0.8705,
+      "empirical_rate": 1.0
+    },
+    {
+      "bin": 9,
+      "lo": 0.9,
+      "hi": 1.0,
+      "n": 222,
+      "mean_score": 0.9975,
+      "empirical_rate": 1.0
+    }
+  ],
+  "risk_level_counts": {
+    "phishing": 232,
+    "safe": 254,
+    "suspicious": 14
+  },
+  "fusion_method_counts": {
+    "weighted_available_engines": 500
+  },
+  "analysis_status_counts": {
+    "partial": 500
+  },
+  "elapsed_s": 115.5,
+  "resource_snapshot_end": {
+    "utc": "2026-12-16T16:02:33.610456+00:00",
+    "ram_total_gb": 8.28,
+    "ram_available_gb": 0.89,
+    "process_rss_mb": 338.7
+  },
+  "snapshot_start": {
+    "utc": "2026-12-16T16:00:38.113623+00:00",
+    "ram_total_gb": 8.28,
+    "ram_available_gb": 0.82,
+    "process_rss_mb": 406.6
+  },
+  "calibration_plot": "oci28_calibration_url_only.png"
+}

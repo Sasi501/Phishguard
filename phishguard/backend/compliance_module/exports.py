@@ -60,7 +60,8 @@ async def _incident_items(ctx: dict, incident_id: str | None,
     for d in docs[:limit]:
         item = _scrub(d)
         notes = await find_many(
-            "soc_notes", {"incident_id": d.get("incident_id")}, limit=100)
+            "soc_notes", {"incident_id": d.get("incident_id")}, limit=100,
+            sort=[("created_at", 1)])
         item["notes"] = [_scrub(n) for n in notes]
         out.append(item)
     return out
@@ -71,7 +72,7 @@ async def _audit_items(ctx: dict, category: str | None,
     org_id = ctx.get("org_id") or "default"
     limit = max(1, min(int(limit or 200), MAX_EXPORT_ITEMS))
     docs = await find_many("admin_audit", {"org_id": org_id},
-                           limit=MAX_EXPORT_ITEMS)
+                           limit=MAX_EXPORT_ITEMS, sort=[("ts", -1)])
     if days:
         cutoff = time.time() - max(1, min(int(days), 3650)) * 86400
         docs = [d for d in docs if (d.get("ts") or 0) >= cutoff]
@@ -119,7 +120,8 @@ async def create_export(ctx: dict, kind: str, *, incident_id=None,
 
 async def list_exports(ctx: dict, limit: int = 100) -> dict:
     org_id = ctx.get("org_id") or "default"
-    docs = await find_many(EXPORTS, {"org_id": org_id}, limit=limit)
+    docs = await find_many(EXPORTS, {"org_id": org_id}, limit=limit,
+                           sort=[("generated_at", -1)])
     docs.sort(key=lambda d: d.get("generated_at") or 0, reverse=True)
     return {"org_id": org_id, "count": len(docs),
             "exports": [{k: v for k, v in _scrub(d).items()

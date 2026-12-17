@@ -26,7 +26,15 @@ build/
 *.pt
 backend/nlp/models/
 backend/nlp/results/
+backend/nlp/oci26/models/
+backend/nlp/data/raw/
+backend/nlp/data/engineered/
 results/
+!backend/nlp/oci26/results/
+!backend/vision_module/oci27/results/
+!backend/ensemble_module/oci28/results/
+backend/vision_module/oci27/models/
+backend/vision_module/oci27/data/
 checkpoint-*/
 
 # Python bytecode & cache

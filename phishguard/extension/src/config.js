@@ -24,6 +24,26 @@ export function isLocalBackendUrl(url) {
   }
 }
 
+// ─── Development-only URL exemptions ──────────────────────────────────────
+// The local PhishGuard dashboard origin is exempt from phishing blocking ONLY
+// when the configured backend is itself a loopback development server.
+// Matching is by exact parsed origin (scheme + host + port) — never substring.
+// When the backend is remote/https (production), no origin is exempt.
+export const DEV_EXEMPT_ORIGINS = new Set([
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+  'http://[::1]:5173',
+]);
+
+export function isDevExemptUrl(url, backendBaseUrl) {
+  if (!isLocalBackendUrl(backendBaseUrl)) return false;
+  try {
+    return DEV_EXEMPT_ORIGINS.has(new URL(url).origin);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Normalize and validate a backend base URL.
  * @returns {string} normalized URL (no trailing slash)

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import AccessGate from './AccessGate'
 import './SocPanel.css'
 
 interface Incident {
@@ -98,7 +99,7 @@ function fmtTime(ts?: number | null) {
   return new Date(ts * 1000).toLocaleString()
 }
 
-export default function SocPanel() {
+export default function SocPanel({ onGuest }: { onGuest?: () => void }) {
   const [token, setToken] = useState<string | null>(null)
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -223,19 +224,17 @@ export default function SocPanel() {
 
   if (!token) {
     return (
-      <section className="soc-panel glass-card">
-        <h2>SOC Workspace</h2>
-        <p className="soc-sub">Sign in with your analyst account to access incidents.</p>
-        <div className="soc-login">
-          <input placeholder="Username" value={username}
-                 onChange={e => setUsername(e.target.value)} />
-          <input placeholder="Password" type="password" value={password}
-                 onChange={e => setPassword(e.target.value)}
-                 onKeyDown={e => e.key === 'Enter' && login()} />
-          <button onClick={login} disabled={!username || !password}>Sign in</button>
-        </div>
-        {authError && <p className="soc-error">{authError}</p>}
-      </section>
+      <AccessGate
+        title="SOC Workspace"
+        description="Incident management, triage queues and response orchestration require an analyst account. Guest users can still run public URL scans from the dashboard."
+        username={username}
+        password={password}
+        onUsernameChange={setUsername}
+        onPasswordChange={setPassword}
+        onLogin={login}
+        authError={authError}
+        onGuest={onGuest}
+      />
     )
   }
 

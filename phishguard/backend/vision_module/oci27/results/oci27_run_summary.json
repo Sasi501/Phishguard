@@ -1,0 +1,100 @@
+{
+  "milestone": "OCI27",
+  "utc": "2026-12-16T15:31:35.860886+00:00",
+  "resource_snapshot": {
+    "utc": "2026-12-16T15:31:32.427668+00:00",
+    "ram_total_gb": 8.28,
+    "ram_available_gb": 0.56,
+    "ram_used_percent": 93.3,
+    "process_rss_mb": 35.5,
+    "torch_available": true,
+    "torchvision_available": true
+  },
+  "components": {
+    "fixture_dataset": {
+      "status": "COMPLETED",
+      "n": 576
+    },
+    "visual_intel_evidence_eval": {
+      "status": "COMPLETED",
+      "results": "D:\\Works\\phishguard\\phishguard\\backend\\vision_module\\oci27\\results\\oci27_visual_intel_test.json",
+      "overall": {
+        "tp": 0,
+        "fp": 0,
+        "tn": 32,
+        "fn": 32,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "fpr": 0.0
+      },
+      "ocr_status_counts": {
+        "unavailable": 64
+      },
+      "note": "Evidence pipeline only — EfficientNet vision score disabled (do_vision=False). Measures brand-similarity/OCR/domain signals, NOT screenshot classification."
+    },
+    "existing_weights_eval": {
+      "status": "BLOCKED",
+      "reason": "insufficient RAM (0.56GB available < 3.0GB required)",
+      "script": "py -3 -m vision_module.oci27.evaluate_torch --backend existing",
+      "weights_sha256": "b99c93c0409199ea429454cc52a8f90c9f8dc4b8843a469f144014664efd7815",
+      "provenance": "oci24_placeholder_scaffold"
+    },
+    "linear_probe_train": {
+      "status": "BLOCKED",
+      "reason": "insufficient RAM (0.56GB available < 5.0GB required)",
+      "script": "py -3 -m vision_module.oci27.train_probe",
+      "command": "then py -3 -m vision_module.oci27.evaluate_torch --backend probe"
+    },
+    "linear_probe_eval": {
+      "status": "NOT_TRAINED",
+      "reason": "no candidate artifact; run linear_probe_train first",
+      "script": "py -3 -m vision_module.oci27.evaluate_torch --backend probe --model D:\\Works\\phishguard\\phishguard\\backend\\vision_module\\oci27\\models\\oci27_probe.joblib",
+      "model_exists": false
+    }
+  },
+  "dataset": {
+    "data_dir": "D:\\Works\\phishguard\\phishguard\\backend\\vision_module\\oci27\\data\\fixtures",
+    "manifest": "D:\\Works\\phishguard\\phishguard\\backend\\vision_module\\oci27\\data\\fixtures\\manifest.json",
+    "manifest_sha256": "bea8b03b3ab6f1051ac378c2c2238629341417b11eb7a8e7c6a024809a033a23",
+    "n_fixtures": 576,
+    "class_counts": {
+      "benign": 288,
+      "phishing": 288
+    },
+    "splits": {
+      "train": 416,
+      "val": 96,
+      "test": 64
+    },
+    "leakage_audit": {
+      "group_unit": "brand:template",
+      "n_groups": 18,
+      "groups_in_multiple_splits": [],
+      "cross_split_duplicate_sha256": [],
+      "intra_dataset_duplicate_sha256": 0,
+      "class_presence_by_split": {
+        "train": {
+          "0": 208,
+          "1": 208
+        },
+        "val": {
+          "0": 48,
+          "1": 48
+        },
+        "test": {
+          "0": 32,
+          "1": 32
+        }
+      },
+      "passed": true
+    },
+    "provenance": {
+      "generator": "vision_module/oci27/fixtures.py",
+      "renderer": "PIL (synthetic browser-window fixtures)",
+      "font": "arial.ttf",
+      "licensing": "Self-generated synthetic fixtures — no real phishing screenshots, no scraped content, no network access. Phishing fixtures use inert RFC-2606/6761 domains (.example/.test/.invalid).",
+      "safety": "No credential collection, no live phishing interaction, no sensitive screenshots retained."
+    }
+  }
+}

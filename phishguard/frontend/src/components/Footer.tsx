@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import './Footer.css';
 import ComingSoonModal from './ComingSoonModal';
+import pkg from '../../package.json';
 
 const Footer: React.FC = () => {
   const [modalConfig, setModalConfig] = useState<{
@@ -176,7 +177,7 @@ const Footer: React.FC = () => {
             &copy; 2026 <a href="https://github.com/Sasi501/Phishguard" target="_blank" rel="noopener noreferrer" className="footer-bottom-link">PhishGuard</a> &mdash; Advanced AI Cybersecurity Ensemble
           </div>
           <div className="footer-version">
-            v2.0.0 Enterprise
+            v{pkg.version} Enterprise
           </div>
         </div>
       </footer>

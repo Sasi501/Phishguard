@@ -229,8 +229,7 @@ def detect_field_purpose(field: dict) -> dict:
     # Normalize attributes
     name_norm = _normalize_text(field_name)
     id_norm = _normalize_text(field_id)
-    autocomplete_norm = _normalize_text(autocomplete)
-    
+
     # Evidence accumulator
     evidence = []
     

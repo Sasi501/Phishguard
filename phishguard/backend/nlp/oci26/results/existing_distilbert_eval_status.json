@@ -1,0 +1,13 @@
+{
+  "status": "BLOCKED",
+  "reason": "hf_seqcls: 0.76GB available < 4.0GB required",
+  "snapshot": {
+    "utc": "2026-12-16T15:05:11.417639+00:00",
+    "ram_total_gb": 8.28,
+    "ram_available_gb": 0.76,
+    "ram_used_percent": 90.8,
+    "process_rss_mb": 81.1,
+    "torch_available": true
+  },
+  "utc": "2026-12-16T15:05:13.253209+00:00"
+}

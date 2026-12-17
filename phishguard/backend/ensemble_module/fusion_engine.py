@@ -5,6 +5,13 @@ import joblib
 import numpy as np
 from google import genai
 
+# OCI29 — ensemble engine workers share the process-wide bounded inference
+# pool (infra_module.inference_pool) so admission accounting, queue bounds
+# and shutdown draining cover them exactly like every other engine worker.
+# Replaces the previous asyncio.to_thread calls, which bypassed accounting
+# and could orphan threads on client cancellation.
+from infra_module import inference_pool as _inference_pool
+
 # Import all modules. Engine entry points are resolved through
 # _engine_callable() at call time so that tests (and operators) may patch
 # either the fusion_engine-level name or the source-module attribute.
@@ -98,6 +105,15 @@ def get_meta_learner():
 
 _KEY_INDEX = 0
 
+# OCI29 — bounded shared executor for LLM failover calls. Two workers cap
+# concurrent Gemini requests; timed-out calls occupy a worker rather than
+# spawning an unbounded thread per attempt (the old per-call
+# ThreadPoolExecutor also blocked on shutdown(wait=True), defeating the
+# 15s timeout).
+from concurrent.futures import ThreadPoolExecutor as _TPE
+_LLM_EXECUTOR = _TPE(max_workers=2, thread_name_prefix='pg-llm')
+
+
 def get_api_key_pool() -> list:
     keys_str = os.environ.get("GEMINI_API_KEYS", "").strip()
     if keys_str:
@@ -155,13 +171,17 @@ def generate_xai_summary(reasons: list, shap_nlp: list, shap_url: list, gradcam_
             return response.text
 
         try:
-            from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
-            with ThreadPoolExecutor(max_workers=1) as executor:
-                future = executor.submit(_call_gemini, target_key)
-                result = future.result(timeout=15)
-                # Success: Rotate to next key for next request
-                _KEY_INDEX = (current_idx + 1) % num_keys
-                return result
+            # OCI29 — a per-call `with ThreadPoolExecutor` blocked on
+            # shutdown(wait=True) after future.result(timeout) raised, so a
+            # hung Gemini call stalled failover for its full duration. A
+            # small shared executor keeps the 15s timeout honest: timed-out
+            # calls keep running on a bounded worker instead of piling up
+            # unbounded threads.
+            future = _LLM_EXECUTOR.submit(_call_gemini, target_key)
+            result = future.result(timeout=15)
+            # Success: Rotate to next key for next request
+            _KEY_INDEX = (current_idx + 1) % num_keys
+            return result
         except Exception as e:
             logging.warning(f"LLM Key Pool: Key #{current_idx + 1} failed ({e}). Failover to next key in pool...")
 
@@ -243,10 +263,13 @@ def _build_engine_signals(
             input_scope = 'not_submitted'
         elif key == 'domain' and status == 'restricted':
             input_scope = 'not_collected'
+        excluded = bool(status_info.get('excluded_from_fusion'))
         signal = {
             'engine': label,
             'status': status,
-            'risk_level': _signal_from_engine_score(value) if status == 'available' and value is not None else status,
+            'risk_level': (_signal_from_engine_score(value)
+                           if status == 'available' and value is not None
+                           and not excluded else status),
             'source': {
                 'ml': 'url_ml',
                 'nlp': 'nlp',
@@ -256,8 +279,13 @@ def _build_engine_signals(
             'score_type': 'engine_signal',
             'url_scope': input_scope,
         }
-        if status == 'available' and isinstance(value, (int, float)):
+        if status == 'available' and isinstance(value, (int, float)) \
+                and not excluded:
             signal['score'] = round(float(value) * 100, 2)
+        if excluded:
+            signal['excluded_from_fusion'] = True
+            signal['reason'] = (status_info.get('reason') or '') + \
+                ' Score excluded from fusion: engine weights are unvalidated.'
         if status_info.get('reason'):
             signal['reason'] = status_info['reason']
         signals.append(signal)
@@ -525,20 +553,31 @@ def _build_xai_structured(
             })
         if age_days is not None and age_days > 365 and ssl_valid:
             safety_factors.append({
-                'title': 'Established domain with valid SSL',
-                'description': f"The domain is {age_days} days old and presented a valid SSL certificate during analysis.",
+                'title': 'Domain age and SSL context',
+                'description': (
+                    f"The domain is {age_days} days old and presented a valid SSL certificate "
+                    "during analysis. Domain age and SSL are contextual signals only — they do "
+                    "not establish safety, and established domains are frequently compromised "
+                    "for phishing."
+                ),
                 'source': 'domain',
             })
         elif age_days is not None and age_days > 365:
             safety_factors.append({
-                'title': 'Established domain',
-                'description': f"The domain is {age_days} days old, which is a positive signal for a long-lived and more established site.",
+                'title': 'Domain age context',
+                'description': (
+                    f"The domain is {age_days} days old. Domain age alone is not evidence of "
+                    "safety — established domains are frequently compromised and used for phishing."
+                ),
                 'source': 'domain',
             })
         elif ssl_valid:
             safety_factors.append({
-                'title': 'Valid SSL certificate',
-                'description': 'The domain presented a valid SSL certificate.',
+                'title': 'SSL certificate context',
+                'description': (
+                    'The domain presented a valid SSL certificate, which is common to both '
+                    'legitimate sites and phishing kits and is not evidence of safety.'
+                ),
                 'source': 'domain',
             })
 
@@ -680,6 +719,85 @@ FUSION_ENGINE_KEYS = ('url_ml', 'nlp', 'vision', 'domain_intelligence')
 # the engines that actually ran (see calculate_ensemble_score).
 FUSION_WEIGHTS = {'ml': 0.35, 'nlp': 0.15, 'vision': 0.20, 'domain': 0.30}
 
+# ── OCI28 fusion policy knobs (env-gated, defaults preserve legacy behaviour)
+# FUSION_DOMAIN_AGE_MODERATION:
+#   legacy     — current behaviour: ml score *= 0.05/0.20/0.50 for domains
+#                older than 1825/730/365 days, applied ONLY on the weighted
+#                fallback path (the meta-learner path never saw it).
+#   soft       — same tiers but the suppression factor is floored at 0.5.
+#   consistent — moderation applied to scores['ml'] BEFORE fusion-method
+#                selection, so meta-learner and weighted paths agree.
+#   off        — no score mutation; domain age remains XAI evidence only.
+# FUSION_META_LEARNER: enabled (default) | disabled — forces the weighted
+#   path even when the fixed-width vector is complete.
+# FUSION_UNVALIDATED_POLICY: include (default) | exclude_experimental —
+#   drops scores from engines whose weights are known-unvalidated
+#   (experimental NLP toy model, placeholder vision scaffold) from BOTH the
+#   weighted denominator and the meta-learner vector.
+FUSION_MODERATION_MODES = ('legacy', 'soft', 'consistent', 'off')
+
+# engine_status key -> honest validation tier (additive transparency only;
+# does not by itself change scores).
+ENGINE_VALIDATION_STATUS = {
+    'url_ml': 'trained_url_classifier_known_defects',
+    'nlp': 'experimental_toy_distilbert',
+    'vision': 'placeholder_scaffold_unvalidated',
+    'domain_intelligence': 'heuristic_unvalidated',
+    'threat_intelligence': 'heuristic_feed_unvalidated',
+    'redirect': 'heuristic_unvalidated',
+    'credential_guardian': 'heuristic_evidence_only',
+}
+
+# Engines treated as "experimental" for the exclude_experimental policy.
+EXPERIMENTAL_FUSION_ENGINES = ('nlp', 'vision')
+
+
+def _fusion_config() -> dict:
+    """Read fusion policy from env at call time (test/ops patchable)."""
+    mode = os.environ.get('FUSION_DOMAIN_AGE_MODERATION', 'legacy')
+    if mode not in FUSION_MODERATION_MODES:
+        mode = 'legacy'
+    return {
+        'domain_age_moderation': mode,
+        # DEP-01: the shipped meta-learner is trained on synthetic uniform
+        # data (OCI28) — disabled by default so it cannot silently dominate
+        # production verdicts. Set FUSION_META_LEARNER=enabled to opt back in.
+        'meta_learner': os.environ.get('FUSION_META_LEARNER', 'disabled'),
+        'unvalidated_policy': os.environ.get(
+            'FUSION_UNVALIDATED_POLICY', 'include'),
+    }
+
+
+def _domain_age_factor(age_days: float) -> float:
+    if age_days > 1825:
+        return 0.05
+    if age_days > 730:
+        return 0.20
+    if age_days > 365:
+        return 0.50
+    return 1.0
+
+
+def _moderate_ml_score(scores: dict, reasons: list, age_days,
+                       mode: str) -> tuple:
+    """Apply domain-age moderation to the URL-ML score.
+
+    Legacy semantics preserved: >1825d always drops the 'URL analysis
+    flagged' reason; milder tiers drop it only when the moderated score
+    falls below 0.5. ``mode='soft'`` floors the factor at 0.5.
+    """
+    if age_days is None:
+        return scores, reasons
+    factor = _domain_age_factor(age_days)
+    if mode == 'soft':
+        factor = max(factor, 0.5)
+    if factor >= 1.0:
+        return scores, reasons
+    scores['ml'] = scores['ml'] * factor
+    if age_days > 1825 or scores['ml'] < 0.5:
+        reasons = [r for r in reasons if "URL analysis flagged" not in r]
+    return scores, reasons
+
 
 def _is_applicable(status: dict) -> bool:
     """True unless the engine explicitly reported `applicable: False`.
@@ -696,13 +814,8 @@ def _is_available(status: dict) -> bool:
     return _is_applicable(status) and status.get('status') == 'available'
 
 
-def _meta_learner_score(scores: dict) -> float | None:
-    """Run the meta-learner on the four engine scores.
-
-    Returns None when no model can be loaded or when prediction fails, so the
-    caller can fall back to weighted fusion. The caller must only report
-    ``fusion_method == 'meta_learner'`` when this returns a usable score.
-    """
+def _meta_learner_local(scores: dict) -> dict | None:
+    """In-process meta-learner. Returns {"meta_score": p} or None."""
     try:
         clf = get_meta_learner()
     except Exception as e:
@@ -721,6 +834,39 @@ def _meta_learner_score(scores: dict) -> float | None:
     score = _valid_engine_score(predicted)
     if score is None:
         logging.error("Meta-learner returned an unusable score: %r", predicted)
+        return None
+    return {"meta_score": score}
+
+
+def _meta_learner_score(scores: dict) -> float | None:
+    """Run the meta-learner on the four engine scores.
+
+    Uses the configured remote META service when PG_REMOTE_META_URL is set
+    (see infra_module.remote_inference); otherwise the in-process model.
+    Returns None when no model can be loaded or when prediction fails, so the
+    caller can fall back to weighted fusion. The caller must only report
+    ``fusion_method == 'meta_learner'`` when this returns a usable score.
+    """
+    from infra_module.remote_inference import (
+        RemoteInferenceError, engine_call)
+    payload = {"scores": {
+        'ml': scores['ml'], 'nlp': scores['nlp'],
+        'vision': scores['vision'], 'domain': scores['domain'],
+    }}
+    try:
+        body = engine_call(
+            "META", payload, lambda: _meta_learner_local(scores))
+    except RemoteInferenceError as e:
+        # remote_only mode: no local substitution — report via the existing
+        # weighted-fusion fallback path rather than inventing a score.
+        logging.error("Remote meta-learner unavailable: %s", e)
+        return None
+    if not isinstance(body, dict):
+        return None
+    score = _valid_engine_score(
+        body.get("meta_score", body.get("score")))
+    if score is None:
+        logging.error("Meta-learner returned an unusable score: %r", body)
     return score
 
 
@@ -789,10 +935,6 @@ async def calculate_ensemble_score(
     }
     reasons = []
     
-    # XAI Features
-    shap_url = []
-    shap_nlp = []
-    gradcam_vision = []
     ml_result = None
     nlp_result = None
     vision_result = None
@@ -803,7 +945,7 @@ async def calculate_ensemble_score(
             # OCI14 — CPU/network-bound engine work must not block the
             # event loop; run on a worker thread (bounded by the caller's
             # scan semaphore).
-            ml_result = await asyncio.to_thread(
+            ml_result = await _inference_pool.run_inference(
                 _engine_callable('predict_url', _ml_service), url)
             if ml_result:
                 ml_score = _valid_engine_score(ml_result.get('ml_score'))
@@ -819,8 +961,6 @@ async def calculate_ensemble_score(
                         'reason': 'URL ML did not return a valid score.',
                         'applicable': True,
                     }
-                if 'shap_features' in ml_result:
-                    shap_url = ml_result['shap_features']
             else:
                 engine_status['url_ml'] = {
                     'status': 'error',
@@ -838,7 +978,7 @@ async def calculate_ensemble_score(
     if DOMAIN_READY and url:
         try:
             # Enable HTML capture when Guardian is available (for credential analysis)
-            domain_res = await asyncio.to_thread(
+            domain_res = await _inference_pool.run_inference(
                 _engine_callable('analyze_domain', _domain_service),
                 url, include_html=GUARDIAN_READY)
             if domain_res:
@@ -897,9 +1037,12 @@ async def calculate_ensemble_score(
             guardian_engine = CredentialRiskEngine()
             final_url = redirect_analysis.get('final_url', url)
             
-            guardian_assessment = guardian_engine.assess_page(
+            # assess_page is CPU-bound (BeautifulSoup) — keep it off the
+            # event loop like every other engine call in this function.
+            guardian_assessment = await _inference_pool.run_inference(
+                guardian_engine.assess_page,
                 page_url=final_url,
-                html_content=domain_result['html_content']
+                html_content=domain_result['html_content'],
             )
             guardian_evidence = guardian_engine.generate_ensemble_evidence(guardian_assessment)
             
@@ -953,7 +1096,7 @@ async def calculate_ensemble_score(
     # 3. Vision Engine (Module 3)
     if VISION_READY and image_bytes:
         try:
-            vision_result = await asyncio.to_thread(
+            vision_result = await _inference_pool.run_inference(
                 _engine_callable('analyze_image_with_vision', _vision_service),
                 image_bytes)
             if vision_result:
@@ -975,8 +1118,6 @@ async def calculate_ensemble_score(
                         'applicable': True,
                         'input_scope': (vision_status or {}).get('input_scope', 'submitted_image'),
                     }
-                if 'gradcam_features' in vision_result:
-                    gradcam_vision = vision_result['gradcam_features']
             else:
                 engine_status['vision'] = {
                     'status': 'error',
@@ -1019,7 +1160,7 @@ async def calculate_ensemble_score(
     # 4. NLP Engine (Module 2)
     if NLP_READY and text:
         try:
-            nlp_result = await asyncio.to_thread(
+            nlp_result = await _inference_pool.run_inference(
                 _engine_callable('analyze_text_with_nlp', _nlp_service), text)
             if nlp_result:
                 nlp_score = _valid_engine_score(nlp_result.get('nlp_score'))
@@ -1036,8 +1177,6 @@ async def calculate_ensemble_score(
                 keywords = nlp_result.get('suspicious_keywords', [])
                 if keywords:
                     reasons.append(f"Urgency/phishing keywords found: {', '.join(keywords)}")
-                if 'shap_features' in nlp_result:
-                    shap_nlp = nlp_result['shap_features']
             else:
                 engine_status['nlp'] = {
                     'status': 'error',
@@ -1074,13 +1213,40 @@ async def calculate_ensemble_score(
     # at least 3 of the 4 fusion engines were measured; engines that did not run
     # (applicable: False, e.g. no image submitted) contribute 0.0 to the vector,
     # which is a documented approximation of the fixed-width model input.
+    # OCI28 — resolve fusion policy once per scan.
+    fusion_cfg = _fusion_config()
+
+    # OCI28 — unvalidated-engine policy. 'exclude_experimental' removes the
+    # scores of engines whose weights are known-unvalidated (toy NLP,
+    # placeholder vision) from BOTH fusion paths: they leave score_keys
+    # (weighted denominator) AND are zeroed for the meta-learner vector.
+    # The engines still ran — engine_status keeps status='available' and
+    # gains excluded_from_fusion + validation_status for transparency.
+    if fusion_cfg['unvalidated_policy'] == 'exclude_experimental':
+        _score_to_status = {'nlp': 'nlp', 'vision': 'vision'}
+        for score_key in EXPERIMENTAL_FUSION_ENGINES:
+            if score_key in score_keys:
+                score_keys.discard(score_key)
+                scores[score_key] = 0.0
+                eng = _score_to_status[score_key]
+                engine_status.setdefault(eng, {})['excluded_from_fusion'] = True
+                engine_status[eng]['validation_status'] = \
+                    'excluded_unvalidated_experimental'
+
     fusion_engine_status = {key: engine_status.get(key, {}) for key in FUSION_ENGINE_KEYS}
+    # Engines excluded by policy (excluded_from_fusion) are not "measured"
+    # for fusion purposes even though they ran — otherwise the meta-learner
+    # would again see a zero-filled slot for a deliberately dropped score.
+    def _fusion_measured(status: dict) -> bool:
+        return (_is_available(status)
+                and not status.get('excluded_from_fusion'))
+
     measured_fusion_engines = sum(
-        1 for status in fusion_engine_status.values() if _is_available(status)
+        1 for status in fusion_engine_status.values() if _fusion_measured(status)
     )
     applicable_engines_ok = all(
-        _is_available(status) for status in fusion_engine_status.values()
-        if _is_applicable(status)
+        _fusion_measured(status) or not _is_applicable(status)
+        for status in fusion_engine_status.values()
     )
     fusion_vector_complete = applicable_engines_ok and measured_fusion_engines >= 3
 
@@ -1094,7 +1260,17 @@ async def calculate_ensemble_score(
         # No applicable engine produced a measurement: there is nothing to fuse.
         analysis_status = 'failed'
     else:
-        if fusion_vector_complete:
+        # 'consistent' moderation runs BEFORE method selection so the
+        # meta-learner and the weighted fallback see the same moderated
+        # URL-ML score. 'legacy'/'soft' keep the historical weighted-only
+        # placement; 'off' disables score mutation entirely.
+        if (fusion_cfg['domain_age_moderation'] == 'consistent'
+                and 'ml' in score_keys):
+            scores, reasons = _moderate_ml_score(
+                scores, reasons, domain_age_days, 'consistent')
+
+        if (fusion_vector_complete
+                and fusion_cfg['meta_learner'] != 'disabled'):
             meta_score = _meta_learner_score(scores)
             if meta_score is not None:
                 final_score = meta_score
@@ -1104,21 +1280,10 @@ async def calculate_ensemble_score(
             # Weighted fallback — also used when the meta-learner is unavailable
             # or its prediction failed.
 
-            # Multi-Modal Correlation:
-            # If the domain is highly established (e.g., > 2 years old), structural ML anomalies
-            # are likely benign false positives.
-            if domain_age_days is not None:
-                if domain_age_days > 1825:
-                    scores['ml'] = scores['ml'] * 0.05
-                    reasons = [r for r in reasons if "URL analysis flagged" not in r]
-                elif domain_age_days > 730:
-                    scores['ml'] = scores['ml'] * 0.20
-                    if scores['ml'] < 0.5:
-                        reasons = [r for r in reasons if "URL analysis flagged" not in r]
-                elif domain_age_days > 365:
-                    scores['ml'] = scores['ml'] * 0.50
-                    if scores['ml'] < 0.5:
-                        reasons = [r for r in reasons if "URL analysis flagged" not in r]
+            if fusion_cfg['domain_age_moderation'] in ('legacy', 'soft'):
+                scores, reasons = _moderate_ml_score(
+                    scores, reasons, domain_age_days,
+                    fusion_cfg['domain_age_moderation'])
 
             # Keep the configured weights unchanged, but renormalise them over
             # the engines that actually ran. Without this, engines with
@@ -1170,6 +1335,13 @@ async def calculate_ensemble_score(
     xai_summary = xai_payload['summary']
 
     xai_payload['summary'] = xai_summary
+    # OCI28 — surface honest validation tiers + the active fusion policy so
+    # consumers can distinguish measured evidence from unvalidated engines.
+    for _key, _status in engine_status.items():
+        _status.setdefault(
+            'validation_status',
+            ENGINE_VALIDATION_STATUS.get(_key, 'unknown'))
+
     # Only engines that produced a measurement are reported. An engine with
     # applicable: False is absent rather than reported as a measured 0.0;
     # its availability/applicability is exposed separately in engine_status.
@@ -1181,6 +1353,7 @@ async def calculate_ensemble_score(
         "analysis_status": analysis_status,
         "engine_status": engine_status,
         "fusion_method": fusion_method,
+        "fusion_config": fusion_cfg,
         "xai_summary": xai_summary,
         "xai": xai_payload,
         "reasons": reasons,

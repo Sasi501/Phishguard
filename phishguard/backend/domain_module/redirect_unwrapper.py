@@ -189,7 +189,7 @@ def _capture_html_content(
         # Handle encoding safely - never crash on invalid UTF-8
         try:
             result["html_content"] = html_bytes.decode(encoding, errors="replace")
-        except Exception as decode_err:
+        except Exception:
             # Fallback to UTF-8 with replacement if declared encoding fails
             result["html_content"] = html_bytes.decode("utf-8", errors="replace")
             result["html_encoding"] = "utf-8"

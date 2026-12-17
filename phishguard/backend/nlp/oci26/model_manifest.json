@@ -1,0 +1,37 @@
+{
+  "manifest": "oci26-nlp",
+  "version": "0.1.0",
+  "milestone": "OCI26",
+  "generated_utc": "2026-12-16T15:04:43.295500+00:00",
+  "status": "CANDIDATE_ONLY_NO_PROMOTION",
+  "dataset": {
+    "data_dir": "D:\\Works\\phishguard\\phishguard\\backend\\nlp\\data\\engineered\\oci25-final",
+    "manifest_sha256": "776497afb4c4487bb2b42c8f9f5da4fba6894d1b39ccf6d873d7a150d00f9754"
+  },
+  "artifacts": [
+    {
+      "name": "tfidf_logreg_v1",
+      "kind": "tfidf_logreg_candidate",
+      "path": "D:\\Works\\phishguard\\phishguard\\backend\\nlp\\oci26\\models\\tfidf_logreg_v1.joblib",
+      "sha256": "54462ad64d91e654f42ef900e491ff2f14abf51bf66a7dd88cfdb7611539940b",
+      "bytes": 3334368,
+      "status": "candidate_not_promoted",
+      "metrics": "D:\\Works\\phishguard\\phishguard\\backend\\nlp\\oci26\\results\\tfidf_logreg_v1_metrics.json",
+      "test_f1": 0.9756722151088348,
+      "external_eval_f1": 0.6829360575104049
+    }
+  ],
+  "deployed_baseline": {
+    "path": "backend/nlp/models",
+    "note": "Existing 6-sample DistilBERT toy fine-tune preserved unchanged (experimental baseline). See backend/MODEL_MANIFEST.json for its sha256 provenance."
+  },
+  "rollback": {
+    "procedure": [
+      "Candidate models live only under backend/nlp/oci26/models (git-ignored).",
+      "The served model remains backend/nlp/models; OCI26 does not modify it.",
+      "To promote a candidate later: stop service, back up backend/nlp/models to backend/nlp/models.rollback-<date>, copy candidate weights into backend/nlp/models, update backend/MODEL_MANIFEST.json hashes via deploy/oci/release/package_models.sh, restart, and re-run /api/analyze-text smoke + OCI26 eval gates.",
+      "Rollback = restore backend/nlp/models.rollback-<date> and previous MODEL_MANIFEST.json."
+    ]
+  },
+  "publication": "No weights or datasets published; all artifacts local/git-ignored pending approval."
+}

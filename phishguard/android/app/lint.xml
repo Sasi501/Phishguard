@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<lint>
+    <!-- CameraX ImageProxy.getImage() is flagged @ExperimentalGetImage. The
+         QR scanner is the only consumer; the API is stable in CameraX 1.x
+         and the @OptIn is also declared at the call site. Opting in here
+         covers the AndroidView update-lambda nesting that lint cannot
+         attribute to the annotated composable. -->
+    <issue id="UnsafeOptInUsageError">
+        <option name="opt-in" value="androidx.camera.core.ExperimentalGetImage" />
+    </issue>
+</lint>

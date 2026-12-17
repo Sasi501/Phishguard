@@ -2,9 +2,10 @@ name: OCI17 container acceptance
 
 # Executes the REAL production compose stack on a native ARM64 runner
 # (ubuntu-24.04-arm — same arch as the Oracle A1 target; no QEMU, no
-# AMD64-only claims). Requires MODELS_ARTIFACT_URL/_SHA256 secrets —
-# without them the backend image correctly fails closed at fetch_models.py
-# and this workflow reports SKIPPED.
+# AMD64-only claims). Requires MODELS_ARTIFACT_URL/_SHA256 secrets, plus
+# MODELS_ARTIFACT_TOKEN for api.github.com artifact URLs — without them the
+# private artifact cannot be downloaded and this workflow reports SKIPPED
+# rather than failing inside the image build.
 #
 # Trigger manually after images are published, or on demand:
 #   gh workflow run oci17-acceptance.yml
@@ -33,12 +34,20 @@ jobs:
       - name: Check model-artifact secrets
         id: gate
         run: |
-          if [ -z "${MODELS_ARTIFACT_URL:-}" ] || [ -z "${MODELS_ARTIFACT_SHA256:-}" ];
-          then
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::MODELS_ARTIFACT_URL/_SHA256 secrets not set — skipping (backend image would fail closed by design)."
-          else
+          ready=false
+          if [ -n "${MODELS_ARTIFACT_URL:-}" ] && [ -n "${MODELS_ARTIFACT_SHA256:-}" ]; then
+            ready=true
+            case "${MODELS_ARTIFACT_URL}" in
+              *api.github.com*)
+                [ -n "${MODELS_ARTIFACT_TOKEN:-}" ] || ready=false
+                ;;
+            esac
+          fi
+          if [ "$ready" = "true" ]; then
             echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping OCI17 acceptance: MODELS_ARTIFACT_URL/_SHA256 are required, and api.github.com artifact URLs also require MODELS_ARTIFACT_TOKEN."
           fi
       - name: Run executable acceptance
         if: steps.gate.outputs.configured == 'true'

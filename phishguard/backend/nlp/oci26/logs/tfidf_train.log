@@ -1,0 +1,14 @@
+2026-12-16T15:02:30.719235+00:00 start args={'data_dir': 'D:\\Works\\phishguard\\phishguard\\backend\\nlp\\data\\engineered\\oci25-final', 'model_name': 'tfidf_logreg_v1', 'seed': 25, 'C': 2.0, 'max_iter': 1000, 'max_word_features': 120000, 'max_char_features': 60000, 'limit': 0, 'bench_samples': 256, 'bench_warmup': 8}
+2026-12-16T15:02:30.958250+00:00 loaded train=6290 val=1258 test=1258 eval=3701
+2026-12-16T15:02:49.330843+00:00 vectorized train_shape=(6290, 180000) nnz=10871415
+2026-12-16T15:02:49.441420+00:00 fit logistic regression
+2026-12-16T15:02:51.556720+00:00 fit done
+2026-12-16T15:02:51.827611+00:00 selected threshold=0.4400 val_f1=0.9743
+2026-12-16T15:03:06.535254+00:00 wrote D:\Works\phishguard\phishguard\backend\nlp\oci26\results\tfidf_logreg_v1_metrics.json model=D:\Works\phishguard\phishguard\backend\nlp\oci26\models\tfidf_logreg_v1.joblib
+2026-12-16T15:04:08.077327+00:00 start args={'data_dir': 'D:\\Works\\phishguard\\phishguard\\backend\\nlp\\data\\engineered\\oci25-final', 'model_name': 'tfidf_logreg_v1', 'seed': 25, 'C': 2.0, 'max_iter': 1000, 'max_word_features': 120000, 'max_char_features': 60000, 'limit': 0, 'bench_samples': 256, 'bench_warmup': 8}
+2026-12-16T15:04:08.307312+00:00 loaded train=6290 val=1258 test=1258 eval=3701
+2026-12-16T15:04:26.944697+00:00 vectorized train_shape=(6290, 180000) nnz=10871415
+2026-12-16T15:04:27.051844+00:00 fit logistic regression
+2026-12-16T15:04:29.141860+00:00 fit done
+2026-12-16T15:04:29.410280+00:00 selected threshold=0.4400 val_f1=0.9743
+2026-12-16T15:04:43.262848+00:00 wrote D:\Works\phishguard\phishguard\backend\nlp\oci26\results\tfidf_logreg_v1_metrics.json model=D:\Works\phishguard\phishguard\backend\nlp\oci26\models\tfidf_logreg_v1.joblib

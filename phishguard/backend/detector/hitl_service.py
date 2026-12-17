@@ -7,6 +7,37 @@ import inspect
 import time
 from typing import Dict, Any, List, Optional
 from db import get_db, PersistenceUnavailable
+from domain_module.url_sanitizer import sanitize_url
+from intelligence_module.evidence import sanitize_evidence_text
+
+
+def _safe_url(url: Any) -> str:
+    """F10 — persist/look up URLs with credentials and sensitive query
+    parameters redacted.  Applied identically on write and read paths so
+    HITL matching stays consistent."""
+    try:
+        return sanitize_url(str(url or ""))
+    except Exception:
+        return ""
+
+
+def _sanitize_snapshot_value(value: Any, depth: int = 0) -> Any:
+    """Recursively bound + URL-sanitize strings inside an evidence snapshot
+    before it is persisted (snapshots are client-supplied and may embed raw
+    URLs with tokens in nested fields)."""
+    if depth > 6:
+        return None
+    if isinstance(value, str):
+        return sanitize_evidence_text(value)[:2000]
+    if isinstance(value, dict):
+        return {str(k)[:80]: _sanitize_snapshot_value(v, depth + 1)
+                for k, v in list(value.items())[:200]}
+    if isinstance(value, (list, tuple)):
+        return [_sanitize_snapshot_value(v, depth + 1)
+                for v in list(value)[:200]]
+    if isinstance(value, (int, float, bool)) or value is None:
+        return value
+    return str(value)[:200]
 
 
 def _require_db():
@@ -37,7 +68,7 @@ def _normalize_evidence_snapshot(snapshot: Optional[Dict[str, Any]]) -> Optional
     if not isinstance(snapshot, dict):
         return None
     normalized = {
-        key: snapshot[key]
+        key: _sanitize_snapshot_value(snapshot[key])
         for key in SNAPSHOT_FIELDS
         if key in snapshot and snapshot[key] is not None
     }
@@ -74,7 +105,7 @@ def _normalize_case(document: Dict[str, Any]) -> Dict[str, Any]:
 async def _write_audit(db: Any, url: str, action: str, reviewer: Optional[str],
                        case_id: Optional[str] = None, comment: Optional[str] = None) -> None:
     record = {
-        "url": url,
+        "url": _safe_url(url),
         "action": action,
         "reviewer": reviewer,
         "timestamp": time.time(),
@@ -96,6 +127,7 @@ async def submit_url(
     evidence_snapshot: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Submit a URL for review."""
+    url = _safe_url(url)
     db = _require_db()
     queue = db.hitl_queue
     
@@ -140,6 +172,7 @@ async def set_case_status(url: str, status: str, reviewer: str) -> Optional[Dict
     """Move a case into an explicit workflow state without changing its verdict."""
     if status not in {"under_review", "pending"}:
         raise ValueError("Unsupported HITL workflow status")
+    url = _safe_url(url)
     db = _require_db()
     now = time.time()
     result = await db.hitl_queue.find_one_and_update(
@@ -163,6 +196,7 @@ async def resolve_url(
     """Resolve a URL labeling request."""
     if final_label not in FINAL_LABELS | {"needs_investigation"}:
         raise ValueError("Unsupported HITL verdict")
+    url = _safe_url(url)
     db = _require_db()
     
     # Update or insert into hitl_queue
@@ -226,6 +260,7 @@ async def get_audit_logs() -> List[Dict[str, Any]]:
 
 async def check_hitl_override(url: str) -> Optional[Dict[str, Any]]:
     """Check if URL has a resolved human override."""
+    url = _safe_url(url)
     db = _require_db()
     item = await db.hitl_queue.find_one({"url": url, "status": "resolved"})
     

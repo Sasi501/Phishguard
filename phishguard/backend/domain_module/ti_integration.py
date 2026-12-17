@@ -36,6 +36,9 @@ logger = logging.getLogger("phishguard.ti")
 _TI_CACHE_LOCK = threading.Lock()
 _TI_CACHE: dict = {}
 _DEFAULT_TTL = int(os.environ.get("TI_CACHE_TTL_SECONDS", str(6 * 60 * 60)))
+# F04 — hard entry cap: lazy expiry alone lets distinct-URL bursts grow
+# the dict without bound.
+_TI_CACHE_MAX_ENTRIES = int(os.environ.get("TI_CACHE_MAX_ENTRIES", "512"))
 
 # Feed URLs (overrideable via environment variables)
 PHISHTANK_FEED_URL = os.environ.get(
@@ -105,6 +108,13 @@ def _cache_set(key: str, payload, ttl: int | None = None) -> None:
         ttl = _DEFAULT_TTL
     expires_at = time.time() + ttl
     with _TI_CACHE_LOCK:
+        if key not in _TI_CACHE and len(_TI_CACHE) >= _TI_CACHE_MAX_ENTRIES:
+            now = time.time()
+            for k in [k for k, (exp, _) in _TI_CACHE.items() if exp < now]:
+                _TI_CACHE.pop(k, None)
+            while len(_TI_CACHE) >= _TI_CACHE_MAX_ENTRIES:
+                oldest = min(_TI_CACHE.items(), key=lambda kv: kv[1][0])
+                _TI_CACHE.pop(oldest[0], None)
         _TI_CACHE[key] = (expires_at, payload)
 
 

@@ -404,7 +404,7 @@ class CredentialRiskEngine:
                 if action_hostname:
                     try:
                         import ipaddress
-                        ip_obj = ipaddress.ip_address(action_hostname)
+                        ipaddress.ip_address(action_hostname)
                         credential_features.append({
                             'feature': 'ip_destination',
                             'value': action_hostname,
@@ -518,7 +518,6 @@ class CredentialRiskEngine:
         # Extract URL analysis components
         action_analysis = url_analysis.get('action_analysis', {})
         origin_comparison = url_analysis.get('origin_comparison', {})
-        suspicious_indicators = url_analysis.get('suspicious_indicators', {})
         brand_mismatch = url_analysis.get('brand_mismatch', {})
         button_overrides = url_analysis.get('button_overrides', [])
         
@@ -856,7 +855,6 @@ class CredentialRiskEngine:
             confidence *= 0.7  # Moderate penalty - incomplete destination data
         
         # Factor 2: Field detection clarity
-        detected_fields = field_analysis.get('detected_fields', [])
         credential_fields = field_analysis.get('credential_fields', {})
         has_password = len(credential_fields.get('password', [])) > 0
         has_username = (len(credential_fields.get('username', [])) > 0 or 

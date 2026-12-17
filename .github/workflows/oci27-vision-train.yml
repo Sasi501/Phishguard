@@ -1,0 +1,68 @@
+name: oci27-vision-train
+
+# OCI27 — optional vision-model evaluation/training on a free GitHub-hosted
+# runner (ubuntu-latest: 4 vCPU / 16 GB RAM). Dispatch-only: never runs on
+# push/PR. Uses ONLY self-generated synthetic fixtures — no external
+# screenshot datasets, no network fetches of page content, no weights or
+# images published (metrics/logs artifact only).
+on:
+  workflow_dispatch:
+    inputs:
+      bench_n:
+        description: "Max test images for latency benchmark"
+        required: false
+        default: "48"
+
+jobs:
+  vision-eval-train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    defaults:
+      run:
+        working-directory: phishguard/backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install CPU deps
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install pillow scikit-learn numpy pandas joblib psutil
+
+      - name: Build OCI27 fixture dataset + leakage audit + visual-intel eval
+        run: python -m vision_module.oci27.run_local --skip-vi
+
+      - name: Visual-intel evidence eval (vision disabled)
+        run: python -m vision_module.oci27.visual_intel_eval --split test
+
+      - name: Evaluate existing served EfficientNet-B3 weights
+        run: |
+          python -m vision_module.oci27.evaluate_torch \
+            --backend existing --bench-n "${{ inputs.bench_n }}"
+
+      - name: Train linear probe (frozen ImageNet features)
+        run: python -m vision_module.oci27.train_probe --min-ram-gb 5.0
+
+      - name: Evaluate linear probe candidate
+        run: |
+          python -m vision_module.oci27.evaluate_torch \
+            --backend probe --min-ram-gb 3.0 \
+            --bench-n "${{ inputs.bench_n }}"
+
+      - name: Regenerate manifest with candidate artifact
+        run: python -m vision_module.oci27.run_local --skip-vi
+
+      - name: Upload metrics/logs/manifest (no weights, no images)
+        uses: actions/upload-artifact@v4
+        with:
+          name: oci27-vision-results
+          path: |
+            phishguard/backend/vision_module/oci27/results/
+            phishguard/backend/vision_module/oci27/logs/
+            phishguard/backend/vision_module/oci27/model_manifest.json
+          if-no-files-found: warn

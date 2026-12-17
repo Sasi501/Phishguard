@@ -1,53 +1,18 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
+import { NAV_GROUPS, NAV_FOOTER_ITEMS, type NavItem } from '../routes'
 import './NavigationBar.css'
 
 type Props = {
+  path: string
+  onNavigate: (to: string) => void
   viewMode: 'basic' | 'advanced'
   onViewModeChange: (mode: 'basic' | 'advanced') => void
-  onHomeClick?: () => void
-  onToggleRegistry?: () => void
-  onToggleHITL?: () => void
-  onToggleSettings?: () => void
-  onToggleEvaluation?: () => void
-  onToggleAnalytics?: () => void
-  onToggleCampaigns?: () => void
-  onTogglePhaseII?: () => void
-  onToggleGraph?: () => void
-  onToggleIntel?: () => void
-  onToggleEmail?: () => void
-  onToggleSoc?: () => void
-  onToggleInvestigations?: () => void
-  onToggleHunt?: () => void
-  onToggleCompliance?: () => void
-  onToggleEarlyWarn?: () => void
-  onToggleDashboard?: () => void
-  isRegistryOpen?: boolean
-  isHITLOpen?: boolean
-  isEvaluationOpen?: boolean
-  isAnalyticsOpen?: boolean
-  isCampaignsOpen?: boolean
-  isPhaseIIOpen?: boolean
-  isGraphOpen?: boolean
-  isIntelOpen?: boolean
-  isEmailOpen?: boolean
-  isSocOpen?: boolean
-  isInvestigationsOpen?: boolean
-  isHuntOpen?: boolean
-  isComplianceOpen?: boolean
-  isEarlyWarnOpen?: boolean
-  isDashboardOpen?: boolean
+  collapsed: boolean
+  onCollapsedChange: (collapsed: boolean) => void
+  mobileOpen: boolean
+  onMobileClose: () => void
 }
-
-type NavItem = {
-  id: string
-  label: string
-  icon: string
-  active?: boolean
-  onClick?: () => void
-}
-
-type NavGroup = { title: string; items: NavItem[] }
 
 const ICONS: Record<string, ReactNode> = {
   home: <path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z" />,
@@ -67,6 +32,8 @@ const ICONS: Record<string, ReactNode> = {
   registry: <><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></>,
   hitl: <><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></>,
   compliance: <><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></>,
+  settings: <><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></>,
+  help: <><circle cx="12" cy="12" r="9"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/></>,
 }
 
 function Icon({ name }: { name: string }) {
@@ -79,19 +46,11 @@ function Icon({ name }: { name: string }) {
 }
 
 export default function NavigationBar({
-  viewMode, onViewModeChange, onHomeClick,
-  onToggleRegistry, onToggleHITL, onToggleSettings, onToggleEvaluation,
-  onToggleAnalytics, onToggleCampaigns, onTogglePhaseII, onToggleGraph,
-  onToggleIntel, onToggleEmail, onToggleSoc, onToggleInvestigations,
-  onToggleHunt, onToggleCompliance, onToggleEarlyWarn, onToggleDashboard,
-  isRegistryOpen, isHITLOpen, isEvaluationOpen, isAnalyticsOpen,
-  isCampaignsOpen, isPhaseIIOpen, isGraphOpen, isIntelOpen, isEmailOpen,
-  isSocOpen, isInvestigationsOpen, isHuntOpen, isComplianceOpen,
-  isEarlyWarnOpen, isDashboardOpen,
+  path, onNavigate, viewMode, onViewModeChange,
+  collapsed, onCollapsedChange, mobileOpen, onMobileClose,
 }: Props) {
   const { t } = useTranslation()
   const [coreOnline, setCoreOnline] = useState<boolean | null>(null)
-  const [collapsed, setCollapsed] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -112,64 +71,54 @@ export default function NavigationBar({
     return () => { cancelled = true; window.clearInterval(interval) }
   }, [])
 
-  const groups: NavGroup[] = [
-    {
-      title: 'Overview',
-      items: [
-        { id: 'home', label: 'Command Center', icon: 'home', onClick: onHomeClick },
-        { id: 'dashboard', label: 'Global Dashboard', icon: 'dashboard', active: isDashboardOpen, onClick: onToggleDashboard },
-      ],
-    },
-    {
-      title: 'Detection & Intelligence',
-      items: [
-        { id: 'email', label: 'Email Intelligence', icon: 'email', active: isEmailOpen, onClick: onToggleEmail },
-        { id: 'intel', label: 'Threat Intelligence', icon: 'intel', active: isIntelOpen, onClick: onToggleIntel },
-        { id: 'earlywarn', label: 'Early Warning', icon: 'warn', active: isEarlyWarnOpen, onClick: onToggleEarlyWarn },
-      ],
-    },
-    {
-      title: 'Security Operations',
-      items: [
-        { id: 'investigations', label: 'Investigations', icon: 'inv', active: isInvestigationsOpen, onClick: onToggleInvestigations },
-        { id: 'soc', label: 'SOC Incidents', icon: 'soc', active: isSocOpen, onClick: onToggleSoc },
-        { id: 'hunt', label: 'Threat Hunting', icon: 'hunt', active: isHuntOpen, onClick: onToggleHunt },
-        { id: 'campaigns', label: 'Campaigns', icon: 'campaign', active: isCampaignsOpen, onClick: onToggleCampaigns },
-        { id: 'graph', label: 'Relation Graph', icon: 'graph', active: isGraphOpen, onClick: onToggleGraph },
-        { id: 'deepscan', label: 'Deep Scan', icon: 'deep', active: isPhaseIIOpen, onClick: onTogglePhaseII },
-        { id: 'analytics', label: 'Scan Analytics', icon: 'analytics', active: isAnalyticsOpen, onClick: onToggleAnalytics },
-      ],
-    },
-    {
-      title: 'Models & Governance',
-      items: [
-        { id: 'evaluation', label: 'Model Evaluation', icon: 'eval', active: isEvaluationOpen, onClick: onToggleEvaluation },
-        { id: 'registry', label: t('nav.registry'), icon: 'registry', active: isRegistryOpen, onClick: onToggleRegistry },
-        { id: 'hitl', label: t('nav.hitl'), icon: 'hitl', active: isHITLOpen, onClick: onToggleHITL },
-        { id: 'compliance', label: 'Compliance & Audit', icon: 'compliance', active: isComplianceOpen, onClick: onToggleCompliance },
-      ],
-    },
-  ]
+  const go = (item: NavItem) => {
+    onNavigate(item.to)
+    onMobileClose()
+  }
+
+  const isActive = (to: string) => (to === '/' ? path === '/' : path === to || path.startsWith(to + '/'))
+
+  const renderItem = (item: NavItem) => {
+    const active = isActive(item.to)
+    return (
+      <button
+        key={item.id}
+        type="button"
+        className={`pg-sidebar__item ${active ? 'pg-sidebar__item--active' : ''}`}
+        onClick={() => go(item)}
+        aria-current={active ? 'page' : undefined}
+        aria-label={collapsed && !mobileOpen ? item.label : undefined}
+        title={collapsed && !mobileOpen ? item.label : undefined}
+      >
+        <span className="pg-sidebar__item-icon"><Icon name={item.icon} /></span>
+        {(!collapsed || mobileOpen) && <span className="pg-sidebar__item-label">{item.label}</span>}
+      </button>
+    )
+  }
 
   return (
-    <aside className={`pg-sidebar ${collapsed ? 'pg-sidebar--collapsed' : ''}`} aria-label="Main navigation">
+    <aside
+      className={`pg-sidebar ${collapsed && !mobileOpen ? 'pg-sidebar--collapsed' : ''} ${mobileOpen ? 'pg-sidebar--mobile-open' : ''}`}
+      aria-label="Main navigation"
+    >
       <div className="pg-sidebar__brand">
         <button
           type="button"
           className="pg-sidebar__logo"
-          onClick={onHomeClick}
+          onClick={() => { onNavigate('/'); onMobileClose() }}
           aria-label="PhishGuard — return to Command Center"
           title="PhishGuard"
         >
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+          <svg width="22" height="22" viewBox="0 0 48 48" aria-hidden="true">
+            <path d="M24 5 L39 11.5 V24 C39 33.2 32.9 40.6 24 43.5 C15.1 40.6 9 33.2 9 24 V11.5 Z" fill="var(--pg-accent)" />
+            <path d="M17.5 24.5 L21.5 28.5 L31 18.5" fill="none" stroke="var(--pg-bg-app)" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
-          {!collapsed && <span className="pg-sidebar__logo-text">PhishGuard</span>}
+          {(!collapsed || mobileOpen) && <span className="pg-sidebar__logo-text">PhishGuard</span>}
         </button>
         <button
           type="button"
           className="pg-sidebar__collapse"
-          onClick={() => setCollapsed(c => !c)}
+          onClick={() => onCollapsedChange(!collapsed)}
           aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           aria-expanded={!collapsed}
         >
@@ -178,24 +127,11 @@ export default function NavigationBar({
       </div>
 
       <nav className="pg-sidebar__nav" aria-label="Sections">
-        {groups.map(group => (
+        {NAV_GROUPS.map(group => (
           <div className="pg-sidebar__group" key={group.title}>
-            {!collapsed && <div className="pg-sidebar__group-title">{group.title}</div>}
-            {collapsed && <div className="pg-sidebar__group-rule" aria-hidden="true" />}
-            {group.items.map(item => (
-              <button
-                key={item.id}
-                type="button"
-                className={`pg-sidebar__item ${item.active ? 'pg-sidebar__item--active' : ''}`}
-                onClick={item.onClick}
-                aria-pressed={item.active}
-                aria-label={collapsed ? item.label : undefined}
-                title={collapsed ? item.label : undefined}
-              >
-                <span className="pg-sidebar__item-icon"><Icon name={item.icon} /></span>
-                {!collapsed && <span className="pg-sidebar__item-label">{item.label}</span>}
-              </button>
-            ))}
+            {(!collapsed || mobileOpen) && <div className="pg-sidebar__group-title">{group.title}</div>}
+            {(collapsed && !mobileOpen) && <div className="pg-sidebar__group-rule" aria-hidden="true" />}
+            {group.items.map(renderItem)}
           </div>
         ))}
       </nav>
@@ -223,27 +159,17 @@ export default function NavigationBar({
         </div>
         <div className="pg-sidebar__status" role="status">
           <span className={`pg-sidebar__status-dot pg-sidebar__status-dot--${coreOnline === null ? 'checking' : coreOnline ? 'online' : 'unavailable'}`} aria-hidden="true" />
-          {!collapsed && (
+          {(!collapsed || mobileOpen) && (
             <span className="pg-sidebar__status-text">
               {t(coreOnline === null ? 'nav.core_checking' : coreOnline ? 'nav.core_online' : 'nav.core_unavailable')}
             </span>
           )}
         </div>
-        <button
-          type="button"
-          className="pg-sidebar__item pg-sidebar__item--settings"
-          onClick={onToggleSettings}
-          aria-label={t('nav.settings')}
-          title={collapsed ? t('nav.settings') : undefined}
-        >
-          <span className="pg-sidebar__item-icon">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="3" />
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
-            </svg>
-          </span>
-          {!collapsed && <span className="pg-sidebar__item-label">{t('nav.settings')}</span>}
-        </button>
+        {NAV_FOOTER_ITEMS.map(item => (
+          <div key={item.id} className={item.id === 'settings' ? 'pg-sidebar__footer-item' : undefined}>
+            {renderItem(item)}
+          </div>
+        ))}
       </div>
     </aside>
   )

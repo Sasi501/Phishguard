@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import AccessGate from './AccessGate'
 import CopyButton from './CopyButton'
 import './SocPanel.css'
 
@@ -23,7 +24,7 @@ type ExportRow = { export_id: string; kind: string; item_count: number; generate
 const CATEGORIES = ['', 'member', 'role', 'api_key', 'webhook', 'playbook', 'siem', 'monitoring', 'org']
 const ARCHIVABLE = ['webhook_deliveries', 'siem_exports', 'monitoring_snapshots', 'hunt_searches']
 
-export default function CompliancePanel() {
+export default function CompliancePanel({ onGuest }: { onGuest?: () => void }) {
   const [token, setToken] = useState<string | null>(null)
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -140,16 +141,17 @@ export default function CompliancePanel() {
 
   if (!token) {
     return (
-      <section className="soc-panel glass-card">
-        <h2>Compliance & Audit</h2>
-        <p>Sign in with an org member account to view posture, audit history and controls.</p>
-        <div className="soc-login">
-          <input value={username} onChange={e => setUsername(e.target.value)} placeholder="Username" />
-          <input type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="Password" />
-          <button onClick={login}>Sign in</button>
-        </div>
-        {authError && <p className="soc-error">{authError}</p>}
-      </section>
+      <AccessGate
+        title="Compliance & Audit"
+        description="Posture, audit history and compliance controls require an organization member account. Guest users can still run public URL scans from the dashboard."
+        username={username}
+        password={password}
+        onUsernameChange={setUsername}
+        onPasswordChange={setPassword}
+        onLogin={login}
+        authError={authError}
+        onGuest={onGuest}
+      />
     )
   }
 

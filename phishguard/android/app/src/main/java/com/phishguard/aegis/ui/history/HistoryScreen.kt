@@ -123,9 +123,9 @@ fun HistoryScreen(
 @Composable
 private fun HistoryCard(item: HistoryItem, onOpen: () -> Unit, onDelete: () -> Unit) {
     val color = when (item.riskLevel?.lowercase()) {
-        "safe", "low" -> androidx.compose.ui.graphics.Color(0xFF39FF14)
-        "suspicious", "medium" -> androidx.compose.ui.graphics.Color(0xFFFFAA00)
-        "phishing", "high" -> androidx.compose.ui.graphics.Color(0xFFFF003C)
+        "safe", "low" -> PhisGuardColors.Green
+        "suspicious", "medium" -> PhisGuardColors.Amber
+        "phishing", "high" -> PhisGuardColors.Red
         else -> PhisGuardColors.Muted
     }
     val time = remember(item.timestamp) {

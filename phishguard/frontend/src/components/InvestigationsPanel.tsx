@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import AccessGate from './AccessGate'
 import DataTable, { type Column } from './DataTable'
 import CopyButton from './CopyButton'
 import './InvestigationsPanel.css'
@@ -105,7 +106,7 @@ const columns: Column<Investigation>[] = [
   },
 ]
 
-export default function InvestigationsPanel() {
+export default function InvestigationsPanel({ onGuest }: { onGuest?: () => void }) {
   const [token, setToken] = useState<string | null>(null)
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -220,25 +221,17 @@ export default function InvestigationsPanel() {
 
   if (!token) {
     return (
-      <section className="inv-panel pg-card">
-        <div className="inv-auth-card">
-          <div className="inv-auth-card__icon" aria-hidden="true">◈</div>
-          <h2 className="inv-auth-card__title">Unified Investigations</h2>
-          <p className="inv-panel__hint">
-            Submit URLs, emails, documents and QR images for normalized
-            investigation tracking. Sign in with an analyst account.
-          </p>
-          <div className="inv-auth">
-            <input className="pg-input" placeholder="Username" aria-label="Username"
-                   value={username} onChange={e => setUsername(e.target.value)} />
-            <input className="pg-input" placeholder="Password" type="password" aria-label="Password"
-                   value={password} onChange={e => setPassword(e.target.value)}
-                   onKeyDown={e => e.key === 'Enter' && login()} />
-            <button className="pg-btn pg-btn--primary" onClick={login}>Sign in</button>
-          </div>
-          {authError && <p className="inv-error" role="alert">{authError}</p>}
-        </div>
-      </section>
+      <AccessGate
+        title="Unified Investigations"
+        description="Submit URLs, emails, documents and QR images for normalized investigation tracking. This workspace requires an analyst account; guest users can still run public scans from the dashboard."
+        username={username}
+        password={password}
+        onUsernameChange={setUsername}
+        onPasswordChange={setPassword}
+        onLogin={login}
+        authError={authError}
+        onGuest={onGuest}
+      />
     )
   }
 

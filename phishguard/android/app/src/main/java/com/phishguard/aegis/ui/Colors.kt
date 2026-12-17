@@ -2,14 +2,14 @@ package com.phishguard.aegis.ui
 
 import androidx.compose.ui.graphics.Color
 
-/** Brand palette — object members resolve reliably across packages. */
+/** Brand palette — aligned with the PhishGuard web design system. */
 object PhisGuardColors {
-    val Cyan = Color(0xFF00E5FF)
-    val Green = Color(0xFF39FF14)
-    val Amber = Color(0xFFFFAA00)
-    val Red = Color(0xFFFF003C)
-    val Bg = Color(0xFF0B0F14)
-    val Surface = Color(0xFF12161D)
-    val Text = Color(0xFFE6E9EF)
-    val Muted = Color(0xFF8B949E)
+    val Cyan = Color(0xFF38BDF8)
+    val Green = Color(0xFF34D399)
+    val Amber = Color(0xFFFBBF24)
+    val Red = Color(0xFFF87171)
+    val Bg = Color(0xFF0B1220)
+    val Surface = Color(0xFF111A2E)
+    val Text = Color(0xFFE6EDF7)
+    val Muted = Color(0xFF93A1B8)
 }

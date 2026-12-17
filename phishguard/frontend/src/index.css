@@ -347,3 +347,70 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 }
 .copy-btn:hover { color: var(--pg-accent); border-color: var(--pg-accent); }
 .copy-btn:focus-visible { outline: 2px solid var(--pg-accent); outline-offset: 1px; }
+
+/* =============================================================================
+   Light theme — activated via [data-theme="light"] on <html> (Settings)
+   Overrides the semantic token layer; components using hard-coded colors may
+   need follow-up passes.
+   ============================================================================= */
+[data-theme="light"] {
+  --color-base-bg:      #f2f5fa;
+  --pg-bg-app:          #f2f5fa;
+  --pg-bg-sidebar:      #ffffff;
+  --pg-bg-surface:      #ffffff;
+  --pg-bg-surface-2:    #eef2f8;
+  --pg-bg-elevated:     #e2e8f2;
+  --pg-bg-hover:        #e6ecf6;
+
+  --color-neon-cyan:    #0369a1;
+  --color-neon-amber:   #b45309;
+  --color-neon-crimson: #dc2626;
+  --color-neon-green:   #16a34a;
+  --color-text:         #1b2740;
+  --color-text-muted:   #55657e;
+
+  --pg-accent:          #0369a1;
+  --pg-accent-strong:   #0284c7;
+  --pg-accent-soft:     rgba(3, 105, 161, 0.10);
+  --pg-danger:          #dc2626;
+  --pg-danger-soft:     rgba(220, 38, 38, 0.08);
+  --pg-warning:         #d97706;
+  --pg-warning-soft:    rgba(217, 119, 6, 0.10);
+  --pg-success:         #16a34a;
+  --pg-success-soft:    rgba(22, 163, 74, 0.10);
+  --pg-info:            #4f46e5;
+  --pg-info-soft:       rgba(79, 70, 229, 0.08);
+
+  --pg-border:          #d3dbe8;
+  --pg-border-strong:   #b6c2d6;
+  --pg-border-subtle:   #e4e9f2;
+
+  --glass-bg:           var(--pg-bg-surface);
+  --glass-border:       var(--pg-border);
+  --glass-shadow:       0 1px 2px rgba(16, 30, 54, 0.06), 0 4px 16px rgba(16, 30, 54, 0.06);
+
+  --pg-shadow-sm: 0 1px 2px rgba(16, 30, 54, 0.06);
+  --pg-shadow-md: 0 4px 16px rgba(16, 30, 54, 0.08);
+  --pg-shadow-lg: 0 12px 40px rgba(16, 30, 54, 0.14);
+}
+
+[data-theme="light"] body {
+  background: var(--pg-bg-app);
+  color: var(--color-text);
+}
+
+[data-theme="light"] .pg-btn--primary {
+  color: #ffffff;
+}
+[data-theme="light"] .pg-btn--primary:hover {
+  color: #ffffff;
+}
+[data-theme="light"] .pg-sidebar__viewmode-btn--active {
+  color: #ffffff;
+}
+[data-theme="light"] .settings-theme__btn--active {
+  color: #ffffff;
+}
+[data-theme="light"] ::selection {
+  background: rgba(3, 105, 161, 0.18);
+}

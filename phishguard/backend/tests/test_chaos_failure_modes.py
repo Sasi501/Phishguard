@@ -44,6 +44,7 @@ class ChaosFailureModeTests(unittest.IsolatedAsyncioTestCase):
             "DOMAIN_READY": unavailable != "domain_intelligence",
         }
         with patch.multiple(fusion_engine, **ready), \
+             patch.dict("os.environ", {"FUSION_UNVALIDATED_POLICY": "include"}), \
              patch("detector.hitl_service.check_hitl_override", new=AsyncMock(return_value=None)), \
              patch.object(fusion_engine, "predict_url", return_value={"ml_score": 0.1}), \
              patch.object(fusion_engine, "analyze_text_with_nlp", return_value={"nlp_score": 0.1}), \

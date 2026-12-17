@@ -147,9 +147,18 @@ def fetch_artifact(missing):
         sys.exit(3)
     wanted = {m["path"] for m in missing}  # repo-relative "backend/..." paths
     extracted = 0
+    # OCI29 — extraction-size limits. The artifact is sha256-verified, but a
+    # corrupt/hostile tarball should still never fill the build disk:
+    # per-member cap plus a total-extracted cap (generous vs the ~300MB
+    # real artifact).
+    max_member = int(os.environ.get("MODELS_MAX_MEMBER_BYTES", str(2 * 1024**3)))
+    max_total = int(os.environ.get("MODELS_MAX_TOTAL_BYTES", str(4 * 1024**3)))
+    total_written = 0
     with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as tf:
         for member in tf.getmembers():
             if not member.isfile():
+                # isfile() is False for symlinks/hardlinks/devices — they
+                # are skipped, never materialised on disk (OCI29).
                 continue
             # OCI17.1 — extract ONLY artifacts that are actually missing.
             # Tracked files (e.g. ml/models/metrics.json) are already
@@ -174,10 +183,31 @@ def fetch_artifact(missing):
                 print(f"[fetch_models] rejected escaping tar member: {member.name}",
                       file=sys.stderr)
                 sys.exit(8)
+            if member.size > max_member:
+                print(f"[fetch_models] rejected oversized tar member "
+                      f"({member.size} > {max_member}): {member.name}",
+                      file=sys.stderr)
+                sys.exit(8)
+            if total_written + member.size > max_total:
+                print(f"[fetch_models] rejected tar: total extraction would "
+                      f"exceed {max_total} bytes", file=sys.stderr)
+                sys.exit(8)
             os.makedirs(os.path.dirname(target), exist_ok=True)
             src = tf.extractfile(member)
+            written = 0
             with open(target, "wb") as out:
-                out.write(src.read())
+                while True:
+                    chunk = src.read(1 << 20)
+                    if not chunk:
+                        break
+                    written += len(chunk)
+                    if written > max_member:
+                        print(f"[fetch_models] member grew past size cap "
+                              f"during extraction: {member.name}",
+                              file=sys.stderr)
+                        sys.exit(8)
+                    out.write(chunk)
+            total_written += written
             extracted += 1
     print(f"[fetch_models] artifact extracted ({extracted} files) and verified")
     return True

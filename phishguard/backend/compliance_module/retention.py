@@ -42,7 +42,7 @@ ARCHIVABLE_COLLECTIONS = frozenset({
 
 DATE_FIELDS = {
     "webhook_deliveries": "created_at",
-    "siem_exports": "exported_at",
+    "siem_exports": "ts",
     "monitoring_snapshots": "started_at",
     "hunt_searches": "updated_at",
 }
@@ -134,7 +134,8 @@ async def evaluate(ctx: dict, policy_id: str | None = None) -> dict:
     for p in policies:
         coll = p["collection"]
         df = DATE_FIELDS.get(coll)
-        docs = await find_many(coll, {}, limit=MAX_ARCHIVE_BATCH + 1)
+        docs = await find_many(coll, {"org_id": org_id},
+                               limit=MAX_ARCHIVE_BATCH + 1)
         eligible = []
         if df:
             cutoff = now - p["retain_days"] * 86400
@@ -170,7 +171,8 @@ async def apply(ctx: dict, policy_id: str) -> dict:
 
     now = time.time()
     cutoff = now - pol["retain_days"] * 86400
-    docs = await find_many(coll, {}, limit=MAX_ARCHIVE_BATCH)
+    docs = await find_many(coll, {"org_id": org_id},
+                           limit=MAX_ARCHIVE_BATCH)
     eligible = [d for d in docs
                 if (d.get(df) or 0) < cutoff
                 and d.get("retention_state") != "archived"]

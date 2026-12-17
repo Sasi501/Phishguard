@@ -20,6 +20,8 @@ import logging
 from typing import Any, Optional
 from urllib.parse import urlparse
 
+from infra_module import inference_pool as _inference_pool
+
 logger = logging.getLogger("phishguard.phase2_context")
 
 
@@ -78,7 +80,11 @@ async def build_scan_context(url: str, include_html: bool = True,
     domain_result = None
     try:
         from domain_module.domain_service import analyze_domain
-        domain_result = analyze_domain(url, include_html=include_html)
+        # analyze_domain is fully synchronous (blocking HTTP/DNS/whois) —
+        # it MUST run on the bounded inference pool or it stalls the event
+        # loop (and every other request) for the whole fetch+parse.
+        domain_result = await _inference_pool.run_inference(
+            analyze_domain, url, include_html=include_html)
     except Exception as exc:
         logger.warning("Phase II context: analyze_domain failed for %s: %s", url, exc)
         ctx["errors"].append("domain_analysis_failed")
@@ -140,8 +146,10 @@ async def build_scan_context(url: str, include_html: bool = True,
             try:
                 from credential_module.risk_engine import CredentialRiskEngine
                 engine = CredentialRiskEngine()
-                ctx["guardian"] = engine.assess_page(
-                    page_url=ctx["final_url"], html_content=html
+                # BeautifulSoup parse is CPU-bound — keep it off the loop.
+                ctx["guardian"] = await _inference_pool.run_inference(
+                    engine.assess_page,
+                    page_url=ctx["final_url"], html_content=html,
                 )
             except Exception as exc:
                 logger.warning("Phase II context: guardian failed for %s: %s", url, exc)
@@ -151,7 +159,8 @@ async def build_scan_context(url: str, include_html: bool = True,
             # Static analysis over the transient HTML; evidence-only, additive.
             try:
                 from advanced_module.service import run_advanced_detection
-                ctx["advanced_detection"] = run_advanced_detection(
+                ctx["advanced_detection"] = await _inference_pool.run_inference(
+                    run_advanced_detection,
                     html=html,
                     page_url=ctx["final_url"],
                     original_url=url,

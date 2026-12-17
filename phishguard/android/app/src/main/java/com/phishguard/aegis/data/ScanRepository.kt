@@ -60,6 +60,9 @@ class ScanRepository(
     private val historyDao: ScanHistoryDao,
     /** M34 — optional analyst token for investigation/SOC endpoints. */
     private val analystTokenProvider: () -> String? = { null },
+    /** F16 — invoked when the backend rejects the analyst token (401) so the
+     *  stored credential is purged consistently with web/extension clients. */
+    private val onUnauthorized: () -> Unit = {},
     /** M78 — injectable bounds; tests pass small values. */
     private val timeouts: CallTimeouts = CallTimeouts(),
 ) : ScanGateway {
@@ -87,6 +90,7 @@ class ScanRepository(
     } catch (ce: CancellationException) {
         throw ce
     } catch (t: Throwable) {
+        if (t is HttpException && t.code() == 401) onUnauthorized()
         ApiResult.Error(friendlyMessage(t), kindOf(t))
     }
 
@@ -183,7 +187,7 @@ class ScanRepository(
         }
 
     private fun authHeader(): String? =
-        analystTokenProvider()?.let { "Bearer $it" }
+        analystTokenProvider()?.trim()?.ifBlank { null }?.let { "Bearer $it" }
 
     override fun recentHistory(limit: Int): Flow<List<ScanHistoryEntity>> =
         historyDao.observeRecent(limit)

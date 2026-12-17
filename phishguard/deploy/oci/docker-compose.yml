@@ -87,6 +87,12 @@ services:
       SCAN_CACHE_SENSITIVE: ${SCAN_CACHE_SENSITIVE:-0}
       SCAN_CACHE_VISION: ${SCAN_CACHE_VISION:-1}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+      # DEP-01.1 — auth hardening: registration stays disabled unless the
+      # operator explicitly sets a mode; auth attempts are tightly bounded.
+      REGISTRATION_MODE: ${REGISTRATION_MODE:-disabled}
+      REGISTRATION_INVITE_CODE: ${REGISTRATION_INVITE_CODE:-}
+      AUTH_RATE_LIMIT_REQUESTS: ${AUTH_RATE_LIMIT_REQUESTS:-10}
+      AUTH_RATE_LIMIT_WINDOW: ${AUTH_RATE_LIMIT_WINDOW:-300}
       # Optional integrations — set in .env; empty disables gracefully
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_API_KEYS: ${GEMINI_API_KEYS:-}

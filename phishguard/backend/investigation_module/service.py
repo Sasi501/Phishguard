@@ -300,7 +300,8 @@ async def list_investigations(ctx: dict, kind: Optional[str] = None,
     if kind:
         query["kind"] = normalize_kind(kind, has_file=False)
     docs = await find_many(INVESTIGATIONS, query,
-                           limit=max(1, min(int(limit or 50), MAX_LIST)))
+                           limit=max(1, min(int(limit or 50), MAX_LIST)),
+                           sort=[("created_at", -1)])
     docs.sort(key=lambda d: d.get("created_at") or 0, reverse=True)
     return {"count": len(docs),
             "investigations": [_public(d) for d in docs]}

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import AccessGate from './AccessGate'
 import CopyButton from './CopyButton'
 import './SocPanel.css'
 
@@ -38,7 +39,7 @@ const FIELDS_BY_ENTITY: Record<string, string[]> = {
   incident: ['id', 'title', 'url', 'severity', 'state', 'priority', 'campaign', 'assignee'],
 }
 
-export default function HuntPanel() {
+export default function HuntPanel({ onGuest }: { onGuest?: () => void }) {
   const [token, setToken] = useState<string | null>(null)
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -160,16 +161,17 @@ export default function HuntPanel() {
 
   if (!token) {
     return (
-      <section className="soc-panel glass-card">
-        <h2>Threat Hunting</h2>
-        <p>Sign in with an analyst account to run structured hunts across intelligence stores.</p>
-        <div className="soc-login">
-          <input value={username} onChange={e => setUsername(e.target.value)} placeholder="Username" />
-          <input type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="Password" />
-          <button onClick={login}>Sign in</button>
-        </div>
-        {authError && <p className="soc-error">{authError}</p>}
-      </section>
+      <AccessGate
+        title="Threat Hunting"
+        description="Structured hunts across intelligence stores require an analyst account. Guest users can still run public URL scans from the dashboard."
+        username={username}
+        password={password}
+        onUsernameChange={setUsername}
+        onPasswordChange={setPassword}
+        onLogin={login}
+        authError={authError}
+        onGuest={onGuest}
+      />
     )
   }
 

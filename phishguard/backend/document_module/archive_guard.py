@@ -60,6 +60,16 @@ def inspect_zip(data: bytes) -> dict[str, Any]:
         # Encrypted members are reported, not decrypted.
         if zi.flag_bits & 0x1:
             info.setdefault("encrypted_members", []).append(name[:120])
+        # OCI29 — Unix-mode symlinks/hardlinks/device nodes smuggled inside
+        # the archive. python zipfile never materialises them as links, but
+        # downstream parsers or future extractors could; flag them so the
+        # archive is rejected rather than silently trusted.
+        mode = (zi.external_attr >> 16) & 0o170000
+        if mode == 0o120000:  # S_IFLNK
+            errors.append(f"symlink_member:{name[:120]}")
+        elif mode in (0o060000, 0o020000, 0o010000, 0o140000):
+            # block/char/fifo — never legitimate in an office document
+            errors.append(f"special_file_member:{name[:120]}")
 
     if total_uncompressed > MAX_ZIP_TOTAL_UNCOMPRESSED:
         errors.append(f"total_uncompressed_too_large:{total_uncompressed}")

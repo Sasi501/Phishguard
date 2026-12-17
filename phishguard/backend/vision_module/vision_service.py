@@ -1,3 +1,4 @@
+import base64
 import os
 import threading
 import torch
@@ -49,10 +50,40 @@ class VisionService:
             transforms.ToTensor(),
             transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
         ])
-        
+
+        # OCI27 — surface weight provenance so consumers can distinguish a
+        # validated model from the OCI24 placeholder scaffold. Hashed once.
+        try:
+            import hashlib
+            h = hashlib.sha256()
+            with open(MODEL_PATH, "rb") as fh:
+                for chunk in iter(lambda: fh.read(1 << 20), b""):
+                    h.update(chunk)
+            self._weights_sha256 = h.hexdigest()
+        except Exception:
+            self._weights_sha256 = None
+        prov_path = MODEL_PATH + ".provenance.json"
+        self._provenance_status = "unvalidated_scaffold"
+        try:
+            import json as _json
+            with open(prov_path, "r", encoding="utf-8") as fh:
+                prov = _json.load(fh)
+            self._provenance_status = prov.get("status", "trained_unvalidated")
+        except Exception:
+            pass
+
         print("[PhishGuard Vision] Model loaded successfully.")
 
     def analyze_image(self, image_bytes: bytes) -> dict:
+        """Remote vision service when configured, else local EfficientNet-B3."""
+        from infra_module.remote_inference import engine_call
+        return engine_call(
+            "VISION",
+            {"image_b64": base64.b64encode(image_bytes).decode("ascii")},
+            lambda: self._analyze_image_local(image_bytes),
+        )
+
+    def _analyze_image_local(self, image_bytes: bytes) -> dict:
         """
         Analyze screenshot for visual phishing indicators.
         Returns risk level and confidence score.
@@ -82,6 +113,11 @@ class VisionService:
         return {
             "vision_score": round(phishing_prob, 4),
             "vision_risk_level": risk_level,
+            "model_provenance": {
+                "weights_sha256": getattr(self, "_weights_sha256", None),
+                "validation_status": getattr(self, "_provenance_status",
+                                             "unvalidated_scaffold"),
+            },
             "gradcam_features": self._extract_gradcam_features(input_tensor) if risk_level != "safe" else []
         }
 
@@ -123,4 +159,6 @@ def analyze_image_with_vision(image_bytes: bytes) -> dict:
     return _vision_service.analyze_image(image_bytes)
 
 def is_vision_available() -> bool:
-    return _vision_service.is_available()
+    from infra_module.remote_inference import engine_configured
+    return (_vision_service.is_available()
+            or engine_configured("VISION"))

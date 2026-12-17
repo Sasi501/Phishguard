@@ -1,13 +1,13 @@
 {
   "name": "frontend",
   "private": true,
-  "version": "0.0.0",
+  "version": "2.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "test:status": "node --experimental-strip-types --test src/components/engineStatusState.test.ts src/components/evidenceProvenance.test.ts src/hooks/analysisResponse.test.ts",
+    "test:status": "node --experimental-strip-types --test src/components/engineStatusState.test.ts src/components/evidenceProvenance.test.ts src/hooks/analysisResponse.test.ts src/lib/http.test.ts",
     "preview": "vite preview",
     "check-bundle": "vite build && node scripts/check-bundle-size.mjs"
   },

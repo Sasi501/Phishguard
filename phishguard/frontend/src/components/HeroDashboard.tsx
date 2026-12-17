@@ -1,153 +1,201 @@
-import { useState, useEffect } from 'react'
-import { useTranslation } from 'react-i18next'
+import { useEffect, useState } from 'react'
+import { navigate } from '../router'
+import type { ScanEntry } from '../types/api'
+import ThreatBadge from './ThreatBadge'
 import './HeroDashboard.css'
 
 interface HeroDashboardProps {
   onStartScan: () => void
+  history: ScanEntry[]
+  onSelectEntry: (entry: ScanEntry) => void
 }
 
-function useCountUp(end: number, duration: number = 1000) {
-  const [count, setCount] = useState(0);
+type Stats = { total_scans?: number; threats_blocked?: number; active_engines?: number }
+type EngineHealth = { ready?: boolean }
+type Health = { engines?: Record<string, EngineHealth> }
 
-  useEffect(() => {
-    let startTime: number | null = null;
-    const startValue = count;
-    const endValue = end;
+const QUICK_LINKS = [
+  { to: '/scan', title: 'URL Scanner', desc: 'Check any link for phishing indicators', icon: 'scan' },
+  { to: '/analysis/deep-scan', title: 'Deep Scan', desc: 'Multi-engine forensic analysis', icon: 'deep' },
+  { to: '/analysis/email', title: 'Email Intelligence', desc: 'Analyze suspicious messages', icon: 'email' },
+  { to: '/history', title: 'Scan History', desc: 'Review recent scan results', icon: 'inv' },
+  { to: '/help', title: 'Help & About', desc: 'Guides and engine status', icon: 'help' },
+] as const
 
-    if (startValue === endValue) return;
-
-    const step = (timestamp: number) => {
-      if (!startTime) startTime = timestamp;
-      const progress = Math.min((timestamp - startTime) / duration, 1);
-      const easeOutQuart = 1 - Math.pow(1 - progress, 4);
-      
-      setCount(Math.floor(startValue + (endValue - startValue) * easeOutQuart));
-
-      if (progress < 1) {
-        window.requestAnimationFrame(step);
-      } else {
-        setCount(endValue);
-      }
-    };
-
-    window.requestAnimationFrame(step);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [end, duration]);
-
-  return count;
+const ENGINE_LABELS: Record<string, string> = {
+  url_ml: 'URL ML',
+  nlp: 'NLP',
+  vision: 'Vision',
+  domain: 'Domain',
+  xai: 'Explainable AI',
+  hitl: 'HITL',
+  database: 'Database',
 }
 
-const ShieldIcon = () => (
-  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-  </svg>
-)
+function StatCard({ label, value, hint }: { label: string; value: string; hint?: string }) {
+  return (
+    <div className="pg-stat cc-stat">
+      <div className="pg-stat__label">{label}</div>
+      <div className="pg-stat__value">{value}</div>
+      {hint && <div className="pg-stat__hint">{hint}</div>}
+    </div>
+  )
+}
 
-const ScanIcon = () => (
-  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <circle cx="12" cy="12" r="10" />
-    <path d="M12 2v10l5 5" />
-    <circle cx="12" cy="12" r="2" />
-  </svg>
-)
-
-const CpuIcon = () => (
-  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <rect x="4" y="4" width="16" height="16" rx="2" ry="2"/>
-    <rect x="9" y="9" width="6" height="6"/>
-    <line x1="9" y1="1" x2="9" y2="4"/>
-    <line x1="15" y1="1" x2="15" y2="4"/>
-    <line x1="9" y1="20" x2="9" y2="23"/>
-    <line x1="15" y1="20" x2="15" y2="23"/>
-    <line x1="20" y1="9" x2="23" y2="9"/>
-    <line x1="20" y1="14" x2="23" y2="14"/>
-    <line x1="1" y1="9" x2="4" y2="9"/>
-    <line x1="1" y1="14" x2="4" y2="14"/>
-  </svg>
-)
-
-export default function HeroDashboard({ onStartScan }: HeroDashboardProps) {
-  const { t } = useTranslation()
-  const [threatsBlocked, setThreatsBlocked] = useState<number | null>(null)
-  const [totalScans, setTotalScans] = useState<number | null>(null)
-  const [activeEngines, setActiveEngines] = useState<number | null>(null)
+export default function HeroDashboard({ onStartScan, history, onSelectEntry }: HeroDashboardProps) {
+  const [stats, setStats] = useState<Stats | null>(null)
   const [statsAvailable, setStatsAvailable] = useState(false)
+  const [engines, setEngines] = useState<Record<string, EngineHealth> | null>(null)
 
-  const animatedThreats = useCountUp(threatsBlocked ?? 0)
-  const animatedScans = useCountUp(totalScans ?? 0)
-  const animatedEngines = useCountUp(activeEngines ?? 0)
-
-  // Fetch real stats from the backend
   useEffect(() => {
-    const fetchStats = async () => {
+    let cancelled = false
+    const load = async () => {
       try {
-        const response = await fetch('/api/stats/')
-        if (!response.ok) throw new Error(`Stats request failed: ${response.status}`)
-        const data: unknown = await response.json()
-        if (!data || typeof data !== 'object') throw new Error('Stats response is invalid')
-
-        const stats = data as Record<string, unknown>
-        const total = stats.total_scans
-        const threats = stats.threats_blocked
-        const engines = stats.active_engines
-        setTotalScans(typeof total === 'number' && Number.isFinite(total) ? total : null)
-        setThreatsBlocked(typeof threats === 'number' && Number.isFinite(threats) ? threats : null)
-        setActiveEngines(typeof engines === 'number' && Number.isFinite(engines) ? engines : null)
-        setStatsAvailable(true)
-      } catch {
-        setTotalScans(null)
-        setThreatsBlocked(null)
-        setActiveEngines(null)
-        setStatsAvailable(false)
-      }
+        const res = await fetch('/api/stats/')
+        if (res.ok) {
+          const data = await res.json()
+          if (!cancelled) { setStats(data); setStatsAvailable(true) }
+        }
+      } catch { /* stats unavailable — render honest fallback */ }
+      try {
+        const res = await fetch('/api/health/')
+        if (res.ok) {
+          const data: Health = await res.json()
+          if (!cancelled && data.engines) setEngines(data.engines)
+        }
+      } catch { /* health unavailable */ }
     }
-
-    void fetchStats()
-    const interval = setInterval(() => void fetchStats(), 5000)
-    return () => clearInterval(interval)
+    void load()
+    return () => { cancelled = true }
   }, [])
 
+  const fmt = (n?: number) => (typeof n === 'number' && Number.isFinite(n) ? n.toLocaleString() : '—')
+  const readyCount = engines ? Object.values(engines).filter(e => e.ready).length : null
+  const recent = history.slice(0, 5)
+
   return (
-    <section className="hero-dashboard">
-      <div className="hero-dashboard__hex-grid" aria-hidden="true" />
-      <div className="hero-dashboard__glow" aria-hidden="true" />
-      
-      <div className="hero-dashboard__content">
-        <h1 className="hero-dashboard__title">
-          {t('hero.title')}
-        </h1>
-        <p className="hero-dashboard__subtitle">
-          {t('hero.subtitle')}
-        </p>
-
-        <div className="hero-dashboard__stats">
-          <div className="hero-stat glass-card card-1">
-            <div className="hero-stat__icon text-neon-crimson"><ShieldIcon /></div>
-            <span className="hero-stat__value text-neon-crimson">{statsAvailable && threatsBlocked !== null ? animatedThreats.toLocaleString() : 'Unavailable'}</span>
-            <span className="hero-stat__label">{t('hero.threats_blocked')}</span>
-          </div>
-          <div className="hero-stat glass-card card-2">
-            <div className="hero-stat__icon text-neon-cyan"><ScanIcon /></div>
-            <span className="hero-stat__value text-neon-cyan">{statsAvailable && totalScans !== null ? animatedScans.toLocaleString() : 'Unavailable'}</span>
-            <span className="hero-stat__label">{t('hero.total_scans')}</span>
-          </div>
-          <div className="hero-stat glass-card card-3">
-            <div className="hero-stat__icon text-neon-green"><CpuIcon /></div>
-            <span className="hero-stat__value text-neon-green">{statsAvailable && activeEngines !== null ? animatedEngines : 'Unavailable'}</span>
-            <span className="hero-stat__label">{t('hero.active_engines')}</span>
-          </div>
-        </div>
-
-        <div className="hero-dashboard__cta-wrapper">
-          <div className="hero-dashboard__cta-ring" aria-hidden="true" />
-          <button 
-            className="hero-dashboard__cta" 
-            onClick={onStartScan}
-          >
-            {t('hero.start_scan')}
+    <div className="cc">
+      {/* Primary action */}
+      <section className="cc-hero pg-card">
+        <div className="cc-hero__text">
+          <h1 className="cc-hero__title">Phishing threat intelligence, made clear.</h1>
+          <p className="cc-hero__sub">
+            Scan suspicious links with AI ensemble detection and explainable evidence.
+            No account needed for basic scans.
+          </p>
+          <button type="button" className="pg-btn pg-btn--primary cc-hero__cta" onClick={onStartScan}>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+            Scan a URL
           </button>
         </div>
+        <div className="cc-hero__meta">
+          <span className={`pg-badge ${engines ? 'pg-badge--safe' : 'pg-badge--warning'}`}>
+            {engines ? 'Detection engines online' : 'Checking engine status…'}
+          </span>
+          <span className="cc-hero__hint">Guest scanning is free — sign in for analyst workspaces.</span>
+        </div>
+      </section>
+
+      {/* Real platform stats */}
+      <section className="cc-stats" aria-label="Platform statistics">
+        <StatCard
+          label="Total scans"
+          value={statsAvailable ? fmt(stats?.total_scans) : '—'}
+          hint={statsAvailable ? 'All-time recorded scans' : 'Statistics unavailable'}
+        />
+        <StatCard
+          label="Threats flagged"
+          value={statsAvailable ? fmt(stats?.threats_blocked) : '—'}
+          hint={statsAvailable ? 'Scans classified as risky' : 'Statistics unavailable'}
+        />
+        <StatCard
+          label="Engines ready"
+          value={readyCount !== null ? `${readyCount}` : fmt(stats?.active_engines)}
+          hint={engines ? 'Reporting healthy' : 'Live engine status'}
+        />
+      </section>
+
+      <div className="cc-grid">
+        {/* Quick actions */}
+        <section className="pg-card cc-panel" aria-labelledby="cc-actions">
+          <div className="pg-card__header"><h2 className="pg-card__title" id="cc-actions">Quick actions</h2></div>
+          <div className="pg-card__body cc-links">
+            {QUICK_LINKS.map(link => (
+              <button key={link.to} type="button" className="cc-link" onClick={() => navigate(link.to)}>
+                <span className="cc-link__icon" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                    {link.icon === 'scan' && <><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></>}
+                    {link.icon === 'deep' && <><path d="M12 2 2 7l10 5 10-5-10-5z"/><path d="m2 17 10 5 10-5M2 12l10 5 10-5"/></>}
+                    {link.icon === 'email' && <><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/></>}
+                    {link.icon === 'inv' && <><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M9 13h6M9 17h6"/></>}
+                    {link.icon === 'help' && <><circle cx="12" cy="12" r="9"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/></>}
+                  </svg>
+                </span>
+                <span className="cc-link__text">
+                  <span className="cc-link__title">{link.title}</span>
+                  <span className="cc-link__desc">{link.desc}</span>
+                </span>
+                <span className="cc-link__chev" aria-hidden="true">›</span>
+              </button>
+            ))}
+          </div>
+        </section>
+
+        {/* Engine readiness */}
+        <section className="pg-card cc-panel" aria-labelledby="cc-engines">
+          <div className="pg-card__header"><h2 className="pg-card__title" id="cc-engines">Detection engines</h2></div>
+          <div className="pg-card__body">
+            {engines ? (
+              <ul className="cc-engines">
+                {Object.entries(engines)
+                  .filter(([k]) => k in ENGINE_LABELS)
+                  .map(([key, info]) => (
+                    <li key={key} className="cc-engine">
+                      <span className="cc-engine__name">{ENGINE_LABELS[key]}</span>
+                      <span className={`pg-badge ${info.ready ? 'pg-badge--safe' : 'pg-badge--info'}`}>
+                        {info.ready ? 'Ready' : 'Limited'}
+                      </span>
+                    </li>
+                  ))}
+              </ul>
+            ) : (
+              <p className="cc-muted">Engine status unavailable — the backend may be starting up.</p>
+            )}
+            <p className="cc-muted cc-panel__foot">
+              Scores are model outputs, not calibrated probabilities. Engines that cannot run
+              report their status honestly instead of guessing.
+            </p>
+          </div>
+        </section>
       </div>
-    </section>
+
+      {/* Recent activity */}
+      {recent.length > 0 && (
+        <section className="pg-card cc-panel" aria-labelledby="cc-recent">
+          <div className="pg-card__header">
+            <h2 className="pg-card__title" id="cc-recent">Recent scans</h2>
+            <button type="button" className="pg-btn pg-btn--ghost" onClick={() => navigate('/history')}>
+              View all
+            </button>
+          </div>
+          <div className="pg-card__body cc-recent">
+            {recent.map(entry => (
+              <button
+                key={entry.id}
+                type="button"
+                className="cc-recent__row"
+                onClick={() => onSelectEntry(entry)}
+              >
+                <span className="cc-recent__url" title={entry.url}>{entry.url}</span>
+                <ThreatBadge riskLevel={entry.result.ensemble_risk_level} size="small" />
+                <span className="cc-recent__time">
+                  {entry.timestamp.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
   )
 }

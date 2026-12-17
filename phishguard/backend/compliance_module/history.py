@@ -54,7 +54,7 @@ async def admin_activity(ctx: dict, category: str | None = None,
     days = max(1, min(int(days or 90), 3650))
     since = time.time() - days * DAY
     docs = await find_many(AUDIT_COLLECTION, {"org_id": org_id},
-                           limit=MAX_AUDIT_READ)
+                           limit=MAX_AUDIT_READ, sort=[("ts", -1)])
     docs = [d for d in docs
             if _matches(d, category, actor, since)]
     docs.sort(key=lambda d: d.get("ts") or 0, reverse=True)
@@ -70,7 +70,7 @@ async def role_history(ctx: dict, limit: int = 200) -> dict:
     """Membership & role-change timeline for the org."""
     org_id = ctx.get("org_id") or "default"
     docs = await find_many(AUDIT_COLLECTION, {"org_id": org_id},
-                           limit=MAX_AUDIT_READ)
+                           limit=MAX_AUDIT_READ, sort=[("ts", -1)])
     docs = [d for d in docs
             if (d.get("action") or "").startswith("member.")]
     docs.sort(key=lambda d: d.get("ts") or 0)
@@ -82,7 +82,7 @@ async def key_lifecycle(ctx: dict, limit: int = 200) -> dict:
     """API-key lifecycle: audit events joined with current key state."""
     org_id = ctx.get("org_id") or "default"
     events = await find_many(AUDIT_COLLECTION, {"org_id": org_id},
-                             limit=MAX_AUDIT_READ)
+                             limit=MAX_AUDIT_READ, sort=[("ts", -1)])
     events = [e for e in events
               if (e.get("action") or "").startswith("api_key.")]
     events.sort(key=lambda d: d.get("ts") or 0, reverse=True)
@@ -111,7 +111,7 @@ async def webhook_audit(ctx: dict, limit: int = 200) -> dict:
     """Webhook configuration change history + delivery health summary."""
     org_id = ctx.get("org_id") or "default"
     events = await find_many(AUDIT_COLLECTION, {"org_id": org_id},
-                             limit=MAX_AUDIT_READ)
+                             limit=MAX_AUDIT_READ, sort=[("ts", -1)])
     events = [e for e in events
               if (e.get("action") or "").startswith("webhook.")]
     events.sort(key=lambda d: d.get("ts") or 0, reverse=True)

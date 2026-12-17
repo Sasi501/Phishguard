@@ -51,8 +51,39 @@ jobs:
           echo "version=$V" >> "$GITHUB_OUTPUT"
           echo "### Image version: \`$V\`" >> "$GITHUB_STEP_SUMMARY"
 
+  model_artifact_gate:
+    name: Model artifact credential gate
+    runs-on: ubuntu-latest
+    outputs:
+      backend_ready: ${{ steps.check.outputs.backend_ready }}
+    steps:
+      - id: check
+        env:
+          MODELS_ARTIFACT_URL: ${{ secrets.MODELS_ARTIFACT_URL }}
+          MODELS_ARTIFACT_SHA256: ${{ secrets.MODELS_ARTIFACT_SHA256 }}
+          MODELS_ARTIFACT_TOKEN: ${{ secrets.MODELS_ARTIFACT_TOKEN }}
+        run: |
+          ready=false
+          if [ -n "${MODELS_ARTIFACT_URL:-}" ] && [ -n "${MODELS_ARTIFACT_SHA256:-}" ]; then
+            ready=true
+            case "${MODELS_ARTIFACT_URL}" in
+              *api.github.com*)
+                # Private GitHub release assets require a read-only token.
+                [ -n "${MODELS_ARTIFACT_TOKEN:-}" ] || ready=false
+                ;;
+            esac
+          fi
+          if [ "$ready" = "true" ]; then
+            echo "backend_ready=true" >> "$GITHUB_OUTPUT"
+            echo "model artifact configuration present; backend image verification enabled" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          else
+            echo "backend_ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Backend image verification skipped: MODELS_ARTIFACT_URL/_SHA256 are required, and api.github.com artifact URLs also require MODELS_ARTIFACT_TOKEN. fetch_models.py remains fail-closed when configuration is present but invalid."
+          fi
+
   build-backend:
-    needs: resolve-version
+    needs: [resolve-version, model_artifact_gate]
+    if: needs.model_artifact_gate.outputs.backend_ready == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -197,7 +228,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   scan-and-smoke:
-    needs: [resolve-version]
+    needs: [resolve-version, model_artifact_gate]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -205,6 +236,9 @@ jobs:
       security-events: write
     steps:
       - uses: actions/checkout@v4
+      - name: Model artifact gate
+        if: needs.model_artifact_gate.outputs.backend_ready != 'true'
+        run: echo "::notice::Backend image verification skipped — MODELS_ARTIFACT_TOKEN (or URL/SHA256) is not configured. Frontend scan continues."
       - name: Materialize models token for BuildKit secret mount
         env:
           MODELS_ARTIFACT_TOKEN: ${{ secrets.MODELS_ARTIFACT_TOKEN }}
@@ -219,20 +253,23 @@ jobs:
           else
             echo "TOKEN_FILE=/dev/null" >> "$GITHUB_ENV"
           fi
-      - name: Build images locally (amd64) for scan/smoke
+      - name: Build backend image locally (amd64)
+        if: needs.model_artifact_gate.outputs.backend_ready == 'true'
         env:
           MODELS_ARTIFACT_URL: ${{ secrets.MODELS_ARTIFACT_URL }}
           MODELS_ARTIFACT_SHA256: ${{ secrets.MODELS_ARTIFACT_SHA256 }}
         run: |
-          # OCI17.1 — scan/smoke always builds locally so verification does
-          # not depend on registry publish state (PUBLISH_IMAGES opt-in).
+          # OCI17.1 — scan/smoke builds locally so verification does not
+          # depend on registry publish state (PUBLISH_IMAGES opt-in).
           docker build -t phfg-backend:scan phishguard/backend \
             --build-arg MODELS_ARTIFACT_URL="$MODELS_ARTIFACT_URL" \
             --build-arg MODELS_ARTIFACT_SHA256="$MODELS_ARTIFACT_SHA256" \
             --secret id=models_token,src="$TOKEN_FILE"
-          docker build -t phfg-frontend:scan phishguard/frontend
+      - name: Build frontend image locally (amd64)
+        run: docker build -t phfg-frontend:scan phishguard/frontend
       - name: Trivy vulnerability scan (backend)
-        uses: aquasecurity/trivy-action@0.28.0
+        if: needs.model_artifact_gate.outputs.backend_ready == 'true'
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: phfg-backend:scan
           format: table
@@ -240,7 +277,7 @@ jobs:
           severity: CRITICAL,HIGH
           ignore-unfixed: true
       - name: Trivy vulnerability scan (frontend)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: phfg-frontend:scan
           format: table
@@ -248,6 +285,7 @@ jobs:
           severity: CRITICAL,HIGH
           ignore-unfixed: true
       - name: Smoke test backend image (amd64)
+        if: needs.model_artifact_gate.outputs.backend_ready == 'true'
         run: |
           docker run -d --name pg-smoke -p 18000:8000 phfg-backend:scan
           for i in $(seq 1 60); do

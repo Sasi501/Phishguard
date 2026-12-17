@@ -554,7 +554,6 @@ def inspect_attachment_content(
         # Align with parsed attachment list (same walk order).
         if index >= len(attachments_meta):
             break
-        pmeta = attachments_meta[index] or {}
         index += 1
         size = meta.get("size_bytes") or 0
 

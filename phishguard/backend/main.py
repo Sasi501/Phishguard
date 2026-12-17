@@ -4,7 +4,7 @@ load_dotenv()
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Request, Depends, Header
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional
 import asyncio
 import base64
@@ -24,12 +24,17 @@ from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 
 from db import init_db, get_db, hash_password, verify_password, PersistenceUnavailable
+from domain_module.url_sanitizer import sanitize_url as _log_safe_url
 
 logger = logging.getLogger("phishguard.health")
 
 
 def _internal_error(exc: Exception) -> HTTPException:
     """Log diagnostics server-side without disclosing internals to API clients."""
+    # OCI29 — preserve deliberate HTTP statuses (e.g. 503 inference-capacity
+    # from _run_inference) instead of masking them as generic 500s.
+    if isinstance(exc, HTTPException):
+        return exc
     logger.error("Unhandled API error: %s", exc)
     return HTTPException(status_code=500, detail="Internal server error.")
 
@@ -114,6 +119,26 @@ def _validate_auth_token(token: Optional[str]) -> Optional[str]:
 @app.on_event("startup")
 async def startup_event():
     await init_db()
+    # DEP-01.1 — unique username index makes concurrent duplicate
+    # registrations fail closed (E11000 -> 409) instead of creating
+    # duplicate accounts. Best-effort: a pre-existing duplicate would
+    # fail index creation, which we log but do not crash startup for.
+    try:
+        db = get_db()
+        if db is not None:
+            await db.users.create_index(
+                [("username", 1)], unique=True, name="uq_users_username")
+            # F21 — canonical-identity uniqueness: username_key is the
+            # case-folded form written on every new registration. Partial
+            # index so legacy docs (no key yet) do not block creation;
+            # backfill is a separate approved migration.
+            await db.users.create_index(
+                [("username_key", 1)], unique=True,
+                name="uq_users_username_key",
+                partialFilterExpression={"username_key": {"$exists": True}})
+    except Exception as exc:
+        logging.getLogger(__name__).warning(
+            "users.username unique index unavailable: %s", exc)
 
 # Restrict CORS to local dev origins, Chrome extensions, and any explicit
 # production origins listed in CORS_ORIGINS (comma-separated). Production
@@ -244,67 +269,79 @@ def _client_ip(request: Request) -> str:
 # shape (default 4; each in-flight scan can hold tens of MB plus model
 # working set). 0 or negative disables the bound (not recommended).
 SCAN_MAX_CONCURRENT = int(os.environ.get('SCAN_MAX_CONCURRENT', '4'))
-_SCAN_SLOTS = max(SCAN_MAX_CONCURRENT, 1)
-_scan_semaphore = asyncio.Semaphore(_SCAN_SLOTS)
 
-# OCI14 — true inference accounting. asyncio.to_thread() cannot be
-# cancelled: a disconnected client releases the async semaphore while the
-# worker thread keeps burning CPU. The dedicated executor bounds real
-# inference threads, and _scan_pending is released inside the worker's
-# finally — i.e. only when inference ACTUALLY finishes, queued or running.
-SCAN_QUEUE_MAX = int(os.environ.get('SCAN_QUEUE_MAX', str(_SCAN_SLOTS * 4)))
-SCAN_QUEUE_WAIT_S = float(os.environ.get('SCAN_QUEUE_WAIT_SECONDS', '15'))
-_scan_executor = ThreadPoolExecutor(
-    max_workers=_SCAN_SLOTS, thread_name_prefix='pg-infer')
-_scan_pending = 0
-_scan_pending_lock = threading.Lock()
+# OCI14/OCI29 — true inference accounting lives in
+# infra_module.inference_pool: ONE bounded executor shared by every engine
+# worker (ensemble fusion engines included — their former asyncio.to_thread
+# calls bypassed this accounting entirely). _scan_pending is released
+# inside the worker's finally — i.e. only when inference ACTUALLY finishes,
+# and the submitter releases it for futures cancelled while still queued.
+from infra_module import inference_pool as _inference_pool
+
+_SCAN_SLOTS = _inference_pool.MAX_WORKERS
+_scan_semaphore = asyncio.Semaphore(_SCAN_SLOTS)
+SCAN_QUEUE_MAX = _inference_pool.QUEUE_MAX
+SCAN_QUEUE_WAIT_S = _inference_pool.WAIT_S
+
+
+def __getattr__(name):
+    """PEP 562 — keep the historical module attributes readable for tests
+    and ops scripts now that accounting lives in inference_pool."""
+    if name == '_scan_pending':
+        return _inference_pool.pending_count()
+    if name == '_scan_executor':
+        return _inference_pool._executor
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _shutdown_scan_executor():
-    """OCI14 — graceful shutdown: stop accepting queued inference work and
-    let running workers finish (bounded by the slowest in-flight scan).
-    wait=False avoids hanging interpreter exit on stuck inference."""
-    _scan_executor.shutdown(wait=False, cancel_futures=True)
+    """OCI14/OCI29 — graceful shutdown: reject new work, drain in-flight
+    inference (bounded), then stop the executor without hanging on stuck
+    workers. atexit covers interpreter exit paths that skip FastAPI
+    shutdown events."""
+    _inference_pool.begin_shutdown()
+    _inference_pool.shutdown(cancel_futures=True)
 
 
 import atexit
 atexit.register(_shutdown_scan_executor)
 
 
-async def _run_inference(fn, *args, **kwargs):
-    """Run CPU-bound inference on the bounded executor with admission control.
+@app.on_event("shutdown")
+async def _graceful_shutdown_drain():
+    """OCI29 — on SIGTERM/uvicorn shutdown: stop admissions immediately and
+    give running inference up to SCAN_SHUTDOWN_DRAIN_SECONDS to finish so
+    in-flight scans can return honest results instead of being orphaned.
+    Remaining queued futures are then cancelled (their pending counts are
+    released by the submitter-side cancellation path in inference_pool)."""
+    _inference_pool.begin_shutdown()
+    remaining = await _inference_pool.drain(timeout=_inference_pool.DRAIN_S)
+    if remaining:
+        import logging
+        logging.getLogger("phishguard").warning(
+            "shutdown drain timed out with %d inference item(s) still "
+            "running; cancelling queued work", remaining)
+    _inference_pool.shutdown(cancel_futures=True)
 
-    - At most SCAN_MAX_CONCURRENT + SCAN_QUEUE_MAX items are ever inside the
-      executor (running + queued), so its internal queue can never exceed
-      SCAN_QUEUE_MAX.
+
+async def _run_inference(fn, *args, **kwargs):
+    """Run CPU-bound inference on the bounded shared executor.
+
+    - At most MAX_WORKERS + QUEUE_MAX items are ever inside the executor
+      (running + queued) across ALL callers — ensemble engine workers,
+      infra collection, feed sync — so its internal queue can never exceed
+      QUEUE_MAX.
     - Waiters get up to SCAN_QUEUE_WAIT_S, then an explicit 503 — no
       unbounded queueing.
-    - _scan_pending is decremented in the worker's finally, so a cancelled
-      HTTP request cannot free accounting while inference continues.
+    - _pending is decremented in the worker's finally (or by the submitter
+      for never-started cancelled futures), so a cancelled HTTP request
+      cannot free accounting while inference continues.
     """
-    global _scan_pending
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + SCAN_QUEUE_WAIT_S
-    while True:
-        with _scan_pending_lock:
-            if _scan_pending < _SCAN_SLOTS + SCAN_QUEUE_MAX:
-                _scan_pending += 1
-                break
-        if loop.time() >= deadline:
-            raise HTTPException(
-                status_code=503,
-                detail='Scan capacity exhausted; retry later.')
-        await asyncio.sleep(0.05)
-
-    def _work():
-        global _scan_pending
-        try:
-            return fn(*args, **kwargs)
-        finally:
-            with _scan_pending_lock:
-                _scan_pending -= 1
-
-    return await loop.run_in_executor(_scan_executor, _work)
+    try:
+        return await _inference_pool.run_inference(
+            fn, *args, wait_s=SCAN_QUEUE_WAIT_S, **kwargs)
+    except _inference_pool.InferenceBusy as e:
+        raise HTTPException(status_code=503, detail=str(e))
 
 
 async def bounded_scan_slot():
@@ -352,7 +389,6 @@ _scan_cache_lock = threading.Lock()
 # exact weights that produced them. The fingerprint is (mtime_ns, size) of
 # each engine's model file, computed lazily once — a redeploy or model swap
 # changes it and orphans every stale entry naturally via new keys.
-_MODEL_FP_CACHE = {}
 
 
 def _model_fingerprint() -> str:
@@ -453,6 +489,35 @@ def _cacheable_text(text: str) -> bool:
     return SCAN_CACHE_SENSITIVE or not _SENSITIVE_RE.search(text or "")
 
 
+def _vision_cache_payload(result: dict) -> dict:
+    """OCI29 — privacy-minimised copy of a vision result for the shared
+    scan cache.
+
+    ``visual_intel`` embeds raw OCR text (``features.ocr.text_excerpt``,
+    up to 4000 chars) and extracted URLs (``ocr_urls``). Image bytes cannot
+    be screened by ``_SENSITIVE_RE``, so a screenshot containing personal
+    data would otherwise retain that text in the process-wide cache for
+    the full TTL and serve it to any caller submitting identical bytes.
+    The cached copy therefore keeps every score/status/feature but drops
+    the raw text payloads and marks the redaction explicitly. Fresh
+    (uncached) responses are untouched — the caller still receives full
+    evidence; only retention is minimised.
+    """
+    payload = copy.deepcopy(result)
+    vi = payload.get("visual_intel") or {}
+    feats = vi.get("features") or {}
+    ocr = feats.get("ocr")
+    if isinstance(ocr, dict):
+        excerpt = ocr.get("text_excerpt") or ""
+        ocr["text_excerpt"] = ""
+        ocr["text_excerpt_chars"] = len(excerpt)
+        ocr["cache_redacted"] = True
+    if "ocr_urls" in feats:
+        feats["ocr_urls"] = []
+        feats["ocr_urls_redacted"] = True
+    return payload
+
+
 @app.middleware("http")
 async def rate_limiter(request: Request, call_next):
     client_ip = _client_ip(request)
@@ -494,6 +559,19 @@ async def persistence_unavailable_handler(request: Request, exc: PersistenceUnav
         status_code=503,
         content={"detail": "Persistence backend unavailable",
                  "persistence": "unavailable"},
+    )
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    """F09 — catch-all so unexpected failures return a consistent JSON 500
+    instead of Starlette's plain-text traceback page.  HTTPException keeps
+    its own handler; details are logged server-side, never leaked."""
+    logger.error("Unhandled API error on %s %s: %s",
+                 request.method, request.url.path, exc, exc_info=True)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error."},
     )
 
 
@@ -567,6 +645,9 @@ async def health_check():
         # breaking response-shape changes.
         "api_contract_version": "1.0",
         "persistence": persistence,
+        # DEP-01.1 — lets clients (extension "Initialize Account") reflect
+        # the server's registration policy without guessing from errors.
+        "auth": {"registration_mode": _registration_mode()},
         "engines": {
             "url_ml": readiness(ML_READY),
             "nlp": readiness(NLP_READY),
@@ -621,33 +702,179 @@ async def api_ti_refresh():
 
 # ─── Authentication ──────────────────────────────────────────────────────────
 
+# DEP-01.1 — credential validation + registration access control.
+_USERNAME_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.\-]{2,31}$')
+_USERNAME_MAX = 32
+_PASSWORD_MIN = 12      # registration policy only — login never enforces it
+_PASSWORD_MAX = 128     # reject oversized; NEVER silently truncate
+
+# Registration modes (env REGISTRATION_MODE):
+#   disabled    — no self-service registration (production default)
+#   development — open registration for local/dev use
+#   invite      — registration requires invite_code == REGISTRATION_INVITE_CODE
+def _registration_mode() -> str:
+    mode = os.environ.get('REGISTRATION_MODE', 'disabled').strip().lower()
+    return mode if mode in ('disabled', 'development', 'invite') else 'disabled'
+
+
+def _registration_invite_ok(invite_code: Optional[str]) -> bool:
+    expected = os.environ.get('REGISTRATION_INVITE_CODE', '')
+    if not expected:
+        return False
+    import hmac as _hmac
+    return _hmac.compare_digest(
+        str(invite_code or ''), expected)
+
+
+# Auth-scoped rate limiting — much tighter than the global limiter and
+# keyed by BOTH client IP (trusted-proxy aware via _client_ip) and the
+# normalized username, so distributed attempts against one account are
+# still bounded. Memory-backed; auth volume is low.
+AUTH_RATE_LIMIT_REQUESTS = int(
+    os.environ.get('AUTH_RATE_LIMIT_REQUESTS', '10'))
+AUTH_RATE_LIMIT_WINDOW = int(
+    os.environ.get('AUTH_RATE_LIMIT_WINDOW', '300'))
+_AUTH_ATTEMPTS: dict = {}
+_AUTH_STORE_MAX_KEYS = 10000
+
+
+def _auth_rate_limited(key: str) -> bool:
+    now = time.time()
+    window_start = now - AUTH_RATE_LIMIT_WINDOW
+    entries = [t for t in _AUTH_ATTEMPTS.get(key, []) if t > window_start]
+    if len(_AUTH_ATTEMPTS) > _AUTH_STORE_MAX_KEYS:
+        stale = [k for k, ts in _AUTH_ATTEMPTS.items()
+                 if not ts or ts[-1] <= window_start]
+        for k in stale:
+            _AUTH_ATTEMPTS.pop(k, None)
+    if len(entries) >= AUTH_RATE_LIMIT_REQUESTS:
+        _AUTH_ATTEMPTS[key] = entries
+        return True
+    entries.append(now)
+    _AUTH_ATTEMPTS[key] = entries
+    return False
+
+
+def _check_auth_rate_limit(request: Request, username: str) -> None:
+    """429 when either the IP bucket or the per-username bucket is full."""
+    ip_key = f"ip:{_client_ip(request)}"
+    user_key = f"user:{(username or '').strip().lower()}"
+    if _auth_rate_limited(ip_key) or _auth_rate_limited(user_key):
+        raise HTTPException(
+            status_code=429,
+            detail="Too many authentication attempts — try again later")
+
+
+def _validate_registration_credentials(username: str, password: str) -> str:
+    """Return the normalized username or raise 400. Passwords are validated
+    for length only — never inspected, logged, or truncated."""
+    u = (username or "").strip()
+    if not u:
+        raise HTTPException(status_code=400, detail="Username is required")
+    if len(u) > _USERNAME_MAX or not _USERNAME_RE.match(u):
+        raise HTTPException(
+            status_code=400,
+            detail="Username must be 3-32 characters: letters, digits, "
+                   "underscore, dot or hyphen; must start with a letter "
+                   "or digit")
+    if not password or not password.strip():
+        raise HTTPException(status_code=400, detail="Password is required")
+    if len(password) < _PASSWORD_MIN:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Password must be at least {_PASSWORD_MIN} characters")
+    if len(password) > _PASSWORD_MAX:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Password must be at most {_PASSWORD_MAX} characters")
+    return u
+
+
 class AuthRequest(BaseModel):
-    username: str
-    password: str
+    username: str = Field(..., max_length=256)
+    password: str = Field(..., max_length=512)
+    invite_code: Optional[str] = Field(default=None, max_length=256)
+
+
+_DUMMY_PASSWORD_HASH: Optional[str] = None
+
+
+def _dummy_hash() -> str:
+    """Lazily computed PBKDF2 hash used to keep login timing uniform when
+    the username does not exist (anti-enumeration)."""
+    global _DUMMY_PASSWORD_HASH
+    if _DUMMY_PASSWORD_HASH is None:
+        _DUMMY_PASSWORD_HASH = hash_password(
+            "dummy-password-for-timing-parity")
+    return _DUMMY_PASSWORD_HASH
+
 
 @app.post("/api/login/")
-async def login(req: AuthRequest):
-    """Authenticate a user and issue a signed auth token."""
+async def login(req: AuthRequest, request: Request):
+    """Authenticate a user and issue a signed auth token.
+
+    Always returns the same 401 for unknown user / bad password / malformed
+    input so the endpoint cannot be used to enumerate accounts.
+    """
+    _check_auth_rate_limit(request, req.username)
     db = get_db()
     if db is None:
         raise HTTPException(status_code=503, detail="Database unavailable")
-    user = await db.users.find_one({"username": req.username})
-    if user and verify_password(req.password, user.get("password", "")):
-        return {"token": _issue_auth_token(req.username), "message": "Login successful"}
+    uname = (req.username or "").strip()
+    if not uname or len(uname) > _USERNAME_MAX or len(req.password or "") > _PASSWORD_MAX:
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+    # F21 — canonical identity: login is case-insensitive so a case variant
+    # resolves to the SAME account (never a different user). The issued
+    # token carries the stored display username; all authorization lookups
+    # already fold case downstream.
+    user = await db.users.find_one(
+        {"username": uname},
+        collation={"locale": "en", "strength": 2})
+    stored = user.get("password", "") if user else _dummy_hash()
+    # verify_password runs PBKDF2 either way — uniform work per attempt.
+    if user and verify_password(req.password, stored):
+        return {"token": _issue_auth_token(user["username"]),
+                "message": "Login successful"}
     raise HTTPException(status_code=401, detail="Invalid credentials")
 
 
 @app.post("/api/register/")
-async def register(req: AuthRequest):
-    """Register a user with a hashed password and return a signed auth token."""
+async def register(req: AuthRequest, request: Request):
+    """Register a user — gated by REGISTRATION_MODE (disabled default)."""
+    _check_auth_rate_limit(request, req.username)
+    mode = _registration_mode()
+    if mode == "disabled":
+        raise HTTPException(
+            status_code=403,
+            detail="Registration is disabled on this server")
+    if mode == "invite" and not _registration_invite_ok(req.invite_code):
+        raise HTTPException(
+            status_code=403,
+            detail="A valid registration invite code is required")
+    uname = _validate_registration_credentials(req.username, req.password)
     db = get_db()
     if db is None:
         raise HTTPException(status_code=503, detail="Database unavailable")
-    existing = await db.users.find_one({"username": req.username})
-    if existing:
-        raise HTTPException(status_code=400, detail="User already exists")
-    await db.users.insert_one({"username": req.username, "password": hash_password(req.password)})
-    return {"token": _issue_auth_token(req.username), "message": "User registered successfully"}
+    # F21 — canonical identity: reject ANY case-folded variant of an
+    # existing username so two accounts can never share one downstream
+    # (lowercased) identity in org_members / SOC roles / audit logs.
+    if await db.users.find_one(
+            {"username": uname},
+            collation={"locale": "en", "strength": 2}):
+        raise HTTPException(status_code=409, detail="Username already taken")
+    try:
+        await db.users.insert_one(
+            {"username": uname, "username_key": uname.lower(),
+             "password": hash_password(req.password)})
+    except Exception as exc:
+        # Unique-index race: a concurrent registration won — report 409,
+        # never a 500 or a duplicate document.
+        if "duplicate" in str(exc).lower() or "E11000" in str(exc):
+            raise HTTPException(
+                status_code=409, detail="Username already taken") from exc
+        raise
+    return {"token": _issue_auth_token(uname),
+            "message": "User registered successfully"}
 
 
 # ─── Input validation helpers ────────────────────────────────────────────────
@@ -758,7 +985,7 @@ async def analyze_vision(image: UploadFile = File(...),
         except Exception:
             pass
         if vision_cache_on and cache_key:
-            _scan_cache_set(cache_key, result)
+            _scan_cache_set(cache_key, _vision_cache_payload(result))
         result["cache_hit"] = False
         return result
     except HTTPException:
@@ -1129,7 +1356,7 @@ async def analyze_ensemble(
                 if result.get('ensemble_risk_level') == 'phishing':
                     stats_inc["threats_blocked"] = 1
                 await db.stats.update_one({"_id": "global"}, {"$inc": stats_inc})
-        except Exception as stats_err:
+        except Exception:
             pass
             
         return result
@@ -1264,7 +1491,7 @@ async def _phase2_full_analysis(url: str) -> dict:
             dna, campaign_result.get("campaign_id"))
         graph_summary = {"ingested": True, "similarity_edges": len(sim_edges)}
     except Exception as exc:
-        logger.warning("Graph ingest failed for %s: %s", url, exc)
+        logger.warning("Graph ingest failed for %s: %s", _log_safe_url(url), exc)
 
     # Module 3 — Website Behaviour Change Detection
     behavior_result = await record_snapshot(ctx)
@@ -1363,7 +1590,7 @@ async def _visual_intel_for_url(url: str) -> dict:
             analyze_visual_intelligence,
             img, page_url=url, input_scope="captured_screenshot")
     except Exception as exc:
-        logger.warning("Visual intelligence unavailable for %s: %s", url, exc)
+        logger.warning("Visual intelligence unavailable for %s: %s", _log_safe_url(url), exc)
         return {**base, "status": "error",
                 "reason": type(exc).__name__,
                 "brand_candidates": [], "features": {}, "metrics": {}}
@@ -1387,7 +1614,7 @@ def _discovery_from_context(ctx: dict, url: str) -> dict | None:
             "ti_details": ctx.get("ti_details"),
         })
     except Exception as exc:
-        logger.warning("Discovery assessment failed for %s: %s", url, exc)
+        logger.warning("Discovery assessment failed for %s: %s", _log_safe_url(url), exc)
         return None
 
 
@@ -1685,8 +1912,7 @@ async def intel_feeds_sync():
     """Trigger a feed sync and return updated health telemetry."""
     from intelligence_module.feed_manager import sync_all
     try:
-        import asyncio
-        out = await asyncio.to_thread(sync_all)
+        out = await _run_inference(sync_all)
         # M53 — feed sync event (global/broadcast).
         try:
             from realtime_module.bus import emit_safe
@@ -1739,8 +1965,7 @@ async def infra_analyze(request: InfraAnalyzeRequest):
             if result.get("network_analysis"):
                 report["network_analysis"] = result["network_analysis"]
             return report
-        import asyncio
-        return await asyncio.to_thread(collect_infrastructure, url)
+        return await _run_inference(collect_infrastructure, url)
     except Exception as e:
         raise _internal_error(e)
 
@@ -2665,7 +2890,7 @@ async def monitoring_run(org_id: Optional[str] = None):
 @app.get("/api/monitoring/latest/")
 async def monitoring_latest(ctx: dict = Depends(_ent_actor)):
     from enterprise_module.monitoring import latest
-    return await latest()
+    return await latest(ctx)
 
 
 @app.get("/api/audit/admin/")
@@ -2702,7 +2927,8 @@ async def integration_incidents(ctx: dict = Depends(require_api_key),
     query: dict = {"org_id": ctx["org_id"]}
     if state:
         query["state"] = state
-    docs = await find_many(_I, query, limit=max(1, min(limit, 500)))
+    docs = await find_many(_I, query, limit=max(1, min(limit, 500)),
+                           sort=[("updated_at", -1)])
     docs.sort(key=lambda d: d.get("updated_at") or 0, reverse=True)
     return {"org_id": ctx["org_id"], "count": len(docs),
             "incidents": [{k: v for k, v in d.items() if not k.startswith("_")}
@@ -2719,7 +2945,8 @@ async def integration_siem_events(ctx: dict = Depends(require_api_key),
     if not has_scope(ctx, "events:export"):
         raise HTTPException(status_code=403, detail="missing scope events:export")
     docs = await find_many(AUDIT_COLLECTION, {"org_id": ctx["org_id"]},
-                           limit=max(1, min(limit, 500)))
+                           limit=max(1, min(limit, 500)),
+                           sort=[("ts", -1)])
     docs.sort(key=lambda d: d.get("ts") or 0, reverse=True)
     return {"org_id": ctx["org_id"], "count": len(docs), "events": docs}
 

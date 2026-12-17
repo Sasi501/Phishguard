@@ -21,6 +21,7 @@ import uuid
 from typing import Any, Optional
 
 from phase2_store import find_many, find_one, insert_doc, update_one
+from pymongo.errors import DuplicateKeyError
 from domain_module.url_sanitizer import sanitize_url
 
 logger = logging.getLogger("phishguard.intel_evidence")
@@ -172,7 +173,15 @@ async def submit_feedback(scan_id: str, verdict: str, analyst: str,
                              "submitted_at", "provenance"],
         "use": "auditable_dataset_only — never auto-retrains models",
     }
-    await insert_doc(FEEDBACK_COLLECTION, record)
+    try:
+        await insert_doc(FEEDBACK_COLLECTION, record)
+    except DuplicateKeyError:
+        winner = await find_one(FEEDBACK_COLLECTION,
+                                {"scan_id": scan_id, "analyst": analyst})
+        if winner:
+            return {"duplicate": True, "feedback": winner,
+                    "detail": "Feedback already recorded for this scan/analyst."}
+        raise
     return {"feedback": record}
 
 

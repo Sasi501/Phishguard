@@ -164,10 +164,8 @@ def extract_features(url: str) -> dict:
     # Extract domain parts using tldextract
     try:
         ext = tldextract.extract(url)
-        domain_part = ext.domain
         subdomain_part = ext.subdomain
     except Exception:
-        domain_part = hostname
         subdomain_part = ""
 
     # Feature 1: Total URL length
