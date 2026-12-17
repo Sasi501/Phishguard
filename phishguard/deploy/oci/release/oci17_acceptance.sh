@@ -205,6 +205,24 @@ wait_http "http://127.0.0.1:8080/" 24 "frontend" \
   || { diagnose "frontend-not-ready"; fail "frontend not serving — see diagnostics-frontend-not-ready.log"; }
 docker compose ps | tee "$EVID/compose-ps.txt"
 
+# ── 4b. Mongo app-user auth probe ─────────────────────────────────────
+# OCI17.2 — run 49964108073: backend reported persistence reachable:false
+# and every auth-dependent check 500/502'd. Probe the least-privilege app
+# user directly so a broken init script fails fast with evidence instead
+# of surfacing as scattered functional failures 15 minutes later.
+step "4b. Mongo app-user authentication probe"
+APPPW="$(grep '^MONGO_APP_PASSWORD=' .env | cut -d= -f2-)"
+APPUSER="${MONGO_APP_USER:-phishguard_app}"
+APPDB="${MONGO_DB:-phishguard}"
+if docker exec "$(docker compose ps -q mongo)" mongosh --quiet \
+    "mongodb://${APPUSER}:${APPPW}@localhost:27017/${APPDB}?authSource=${APPDB}" \
+    --eval 'db.runCommand({ping:1}).ok' 2>/dev/null | grep -q '^1$'; then
+  echo "app-user auth OK (${APPUSER}@${APPDB})" | tee "$EVID/mongo-app-auth.txt"
+else
+  diagnose "mongo-app-auth-failure"
+  fail "app user cannot authenticate against mongo — check mongo/init/01-app-user.sh executed on the fresh volume (see diagnostics-mongo-app-auth-failure.log)"
+fi
+
 # ── 5. Functional acceptance ──────────────────────────────────────────
 step "5. Functional checks (oci17_checks.py)"
 python3 "$HERE/oci17_checks.py" "http://127.0.0.1:8080" \
@@ -213,8 +231,11 @@ PHASE1_RC=${PIPESTATUS[0]}
 
 # ── 6. Image inspection ───────────────────────────────────────────────
 step "6. Image inspection"
-BACKEND_IMG=$(docker compose images backend --format '{{.Repository}}:{{.Tag}}' | head -1)
-FRONTEND_IMG=$(docker compose images frontend --format '{{.Repository}}:{{.Tag}}' | head -1)
+# OCI17.2 — `docker compose images --format` template fields differ across
+# compose versions ({{.Repository}}:{{.Tag}} was rejected by v2.38.2).
+# The image names are deterministic from the compose `image:` fields.
+BACKEND_IMG="${BACKEND_IMAGE:-phishguard-backend:oci03}"
+FRONTEND_IMG="${FRONTEND_IMAGE:-phishguard-frontend:oci03}"
 {
   echo "backend_image=$BACKEND_IMG"
   docker image inspect "$BACKEND_IMG" --format \
@@ -261,7 +282,7 @@ PUSER_PW="pw-$(openssl rand -hex 12)"
 curl -fsS --max-time 30 -X POST http://127.0.0.1:8080/api/register/ \
   -H 'Content-Type: application/json' \
   -d "{\"username\":\"$PUSER\",\"password\":\"$PUSER_PW\"}" \
-  > "$EVID/persist-user-seed.json" || fail "could not seed persistence user"
+  > "$EVID/persist-user-seed.json" || { diagnose "seed-user-failure"; fail "could not seed persistence user — see diagnostics-seed-user-failure.log"; }
 docker compose restart mongo >/dev/null || { diagnose "restart-mongo-failure"; fail "mongo restart failed"; }
 READY_T0=$(date +%s)
 i=0
@@ -277,10 +298,13 @@ ST=$(curl -s -o "$EVID/persist-login.json" -w '%{http_code}' --max-time 30 \
   -X POST http://127.0.0.1:8080/api/login/ \
   -H 'Content-Type: application/json' \
   -d "{\"username\":\"$PUSER\",\"password\":\"$PUSER_PW\"}")
+PERSIST_RC=0
 if [ "$ST" = "200" ] && grep -q '"token"' "$EVID/persist-login.json"; then
   echo "PASS: user persisted across mongo restart (volume intact)" \
     | tee "$EVID/persistence.txt"
 else
+  # OCI17.2 — a failed acceptance check must fail the run, not just the log.
+  PERSIST_RC=1
   echo "FAIL: login after mongo restart returned $ST" \
     | tee "$EVID/persistence.txt"
 fi
@@ -323,9 +347,13 @@ docker images --format '{{.Repository}}:{{.Tag}} {{.Size}}' \
 # ── Verdict ───────────────────────────────────────────────────────────
 step "OCI17 evidence summary"
 echo "phase1_checks_rc=$PHASE1_RC" | tee "$EVID/verdict.txt"
+echo "persistence_check_rc=$PERSIST_RC" | tee -a "$EVID/verdict.txt"
 echo "stack_up_seconds=$UP_SECS arch=$ARCH" | tee -a "$EVID/verdict.txt"
 ls -la "$EVID" | tee -a "$EVID/verdict.txt"
 
 echo "evidence dir: $EVID"
 # teardown + token-file cleanup handled by EXIT trap
-exit "$PHASE1_RC"
+# OCI17.2 — exit nonzero if EITHER the functional checks or the mongo
+# persistence check failed (previously a persistence FAIL still exited 0).
+FINAL_RC=$(( PHASE1_RC > 0 ? PHASE1_RC : PERSIST_RC ))
+exit "$FINAL_RC"

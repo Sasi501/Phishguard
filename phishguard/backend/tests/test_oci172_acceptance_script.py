@@ -64,3 +64,27 @@ def test_frontend_nginx_has_minimum_caps_for_startup():
     fe = compose.split("\n  frontend:", 1)[1].split("\n  caddy:", 1)[0]
     assert "cap_drop: [ALL]" in fe
     assert "cap_add: [CHOWN, SETUID, SETGID]" in fe
+
+
+def test_ephemeral_env_includes_app_user_password():
+    """Run 49963356652: compose config failed — OCI29 made
+    MONGO_APP_PASSWORD required but the generated .env lacked it."""
+    assert "MONGO_APP_PASSWORD=$(openssl rand -hex 24)" in SCRIPT
+
+
+def test_app_user_auth_probe_and_init_fallback():
+    """Run 49964108073: backend persistence reachable:false — app user
+    auth must be probed early, and the init script must handle both
+    pre-auth and post-auth mongo init phases."""
+    assert "mongo-app-auth-failure" in SCRIPT
+    init = (ROOT / "phishguard" / "deploy" / "oci" / "mongo" / "init"
+            / "01-app-user.sh").read_text(encoding="utf-8")
+    assert "retrying without credentials" in init
+    assert "authenticationDatabase admin" in init
+
+
+def test_persistence_failure_fails_the_run():
+    """A FAIL in the mongo persistence check must produce a nonzero exit,
+    not just a log line."""
+    assert "PERSIST_RC=1" in SCRIPT
+    assert "PHASE1_RC > 0 ? PHASE1_RC : PERSIST_RC" in SCRIPT
